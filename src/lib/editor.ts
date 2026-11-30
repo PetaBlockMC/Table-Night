@@ -1,8 +1,12 @@
-import { Extension, Mark, type AnyExtension, type Node as TiptapNode } from '@tiptap/core'
+import { Extension, Mark, Node as TiptapNode, type AnyExtension, type Editor } from '@tiptap/core'
 import { Fragment, Slice, type Node } from '@tiptap/pm/model'
-import { Plugin } from '@tiptap/pm/state'
+import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
-import { goodLink, MAX_LEVELS } from '../../shared/richtext'
+import { VueNodeViewRenderer } from '@tiptap/vue-3'
+import PictureNode from '../components/PictureNode.vue'
+import type { Uploaded } from './upload'
+import { goodLink, MAX_CAPTION, MAX_LEVELS, MAX_SIDE, PICTURE_ID } from '../../shared/richtext'
 
 /** Only the address is kept. Addresses the server would refuse are never links here. */
 const Link = Mark.create({
@@ -86,6 +90,113 @@ const PasteLink = Extension.create({
   },
 })
 
+const short = (v: string | null) => (v ?? '').slice(0, MAX_CAPTION)
+const PictureBlock = TiptapNode.create({
+  name: 'picture',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  addAttributes: () => ({
+    id: { default: '' },
+    alt: { default: '' },
+    width: { default: 1 },
+    height: { default: 1 },
+    caption: { default: '' },
+  }),
+  // Only what this editor copied itself. Other sites' pictures are dropped.
+  parseHTML: () => [
+    {
+      tag: 'figure[data-picture]',
+      getAttrs: (el) => {
+        const id = el.dataset.picture ?? '',
+          width = Number(el.dataset.width),
+          height = Number(el.dataset.height)
+        const side = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_SIDE
+        return PICTURE_ID.test(id) && side(width) && side(height)
+          ? { id, width, height, alt: short(el.dataset.alt ?? ''), caption: short(el.dataset.caption ?? '') }
+          : false
+      },
+    },
+  ],
+  renderHTML: ({ node: { attrs } }) => [
+    'figure',
+    {
+      'data-picture': attrs.id,
+      'data-width': attrs.width,
+      'data-height': attrs.height,
+      'data-alt': attrs.alt,
+      'data-caption': attrs.caption,
+    },
+  ],
+  addNodeView: () => VueNodeViewRenderer(PictureNode),
+})
+
+/** Marks where a picture will go while it is uploaded. It moves with the writing, and is never part of it. */
+const marks = new PluginKey<DecorationSet>('uploads')
+type MarkChange = { add: number; pos: number } | { remove: number }
+const Uploads = Extension.create<{ onFiles: (files: File[], pos: number) => void }>({
+  name: 'uploads',
+  addOptions: () => ({ onFiles: () => {} }),
+  addProseMirrorPlugins() {
+    const { onFiles } = this.options
+    return [
+      new Plugin<DecorationSet>({
+        key: marks,
+        state: {
+          init: () => DecorationSet.empty,
+          apply: (tr, old) => {
+            const set = old.map(tr.mapping, tr.doc),
+              change = tr.getMeta(marks) as MarkChange | undefined
+            if (!change) return set
+            if ('remove' in change) return set.remove(set.find(undefined, undefined, (s) => s.id === change.remove))
+            const dom = () => {
+              const el = document.createElement('div')
+              el.className = 'upload-mark'
+              el.textContent = 'A picture is on its way…'
+              return el
+            }
+            return set.add(tr.doc, [Decoration.widget(change.pos, dom, { key: String(change.add), id: change.add })])
+          },
+        },
+        props: {
+          decorations: (state) => marks.getState(state),
+          handlePaste: (view, event) => {
+            const files = [...(event.clipboardData?.files ?? [])],
+              html = event.clipboardData?.getData('text/html') ?? ''
+            // Word and others add a picture of the text. The text is what was wanted.
+            if (!files.length || new DOMParser().parseFromString(html, 'text/html').body.textContent.trim())
+              return false
+            onFiles(files, view.state.selection.from)
+            return true
+          },
+          handleDrop: (view, event, _slice, moved) => {
+            const files = [...(event.dataTransfer?.files ?? [])]
+            if (moved || !files.length) return false
+            event.preventDefault()
+            const at = view.posAtCoords({ left: event.clientX, top: event.clientY })
+            onFiles(files, at?.pos ?? view.state.selection.from)
+            return true
+          },
+        },
+      }),
+    ]
+  },
+})
+export const markUpload = (e: Editor, key: number, pos: number) =>
+  e.view.dispatch(e.state.tr.setMeta(marks, { add: key, pos } satisfies MarkChange))
+export const unmarkUpload = (e: Editor, key: number) =>
+  e.view.dispatch(e.state.tr.setMeta(marks, { remove: key } satisfies MarkChange))
+/** Pictures sit between top-level blocks, so one asked for inside a list goes after the list. */
+export function placePicture(e: Editor, key: number, p: Uploaded) {
+  const { state } = e,
+    mark = marks.getState(state)!.find(undefined, undefined, (s) => s.id === key)[0],
+    $pos = state.doc.resolve(Math.min(mark?.from ?? state.doc.content.size, state.doc.content.size)),
+    blank = $pos.depth === 1 && $pos.parent.type.name === 'paragraph' && !$pos.parent.content.size,
+    at = $pos.depth ? (blank ? $pos.before(1) : $pos.after(1)) : $pos.pos
+  const node = state.schema.nodes.picture!.create({ ...p, alt: '', caption: '' })
+  e.view.dispatch(state.tr.insert(at, node).setMeta(marks, { remove: key } satisfies MarkChange))
+}
+
 /** The kit's own nodes, holding only what ours may hold. */
 const Kit = StarterKit.extend({
   addExtensions() {
@@ -100,7 +211,7 @@ const Kit = StarterKit.extend({
   },
 })
 /** Exactly what shared/richtext.ts allows, so whatever is written or pasted can be saved. */
-export const extensions = (): AnyExtension[] => [
+export const extensions = (onFiles: (files: File[], pos: number) => void = () => {}): AnyExtension[] => [
   Kit.configure({
     heading: { levels: [2, 3] },
     link: false,
@@ -110,6 +221,8 @@ export const extensions = (): AnyExtension[] => [
     underline: false,
   }),
   Link,
+  PictureBlock,
+  Uploads.configure({ onFiles }),
   Levels,
   PasteLink,
 ]

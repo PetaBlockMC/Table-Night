@@ -891,3 +891,15 @@ section.on-art::before {
   padding: 0.75rem 1rem;
   outline: none;
 }
+
+.picture-node {
+  border: 1.5px solid var(--color-base-300);
+}
+.picture-node.selected {
+  outline: 3px solid var(--color-secondary);
+}
+.upload-mark {
+  padding: 0.75rem;
+  border: 2px dashed var(--color-base-300);
+  text-align: center;
+}

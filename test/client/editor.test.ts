@@ -6,6 +6,8 @@ import { checkDoc, fromText, PAGE_BYTES, toText, type Doc } from '../../shared/r
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()), api: request }))
+const upload = vi.hoisted(() => vi.fn())
+vi.mock('../../src/lib/upload', async (original) => ({ ...(await original<object>()), uploadPicture: upload }))
 import App from '../../src/App.vue'
 import RichEditor from '../../src/components/RichEditor.vue'
 import CampaignPage from '../../src/pages/CampaignPage.vue'
@@ -129,6 +131,7 @@ describe('RichEditor', () => {
       'Numbered list',
       'Quote',
       'Link',
+      'Picture',
       'Divider',
       'Undo',
       'Redo',
@@ -147,15 +150,15 @@ describe('RichEditor', () => {
     await w.get('[aria-label=Link]').trigger('click')
     const field = w.get('input[aria-label="Link address"]')
     await field.setValue('http://a.test')
-    await w.get('form').trigger('submit')
+    await w.get('input[aria-label="Link address"]').trigger('keydown.enter')
     expect(w.text()).toContain('Use an address starting with https://')
     await field.setValue('https://a.test')
-    await w.get('form').trigger('submit')
+    await w.get('input[aria-label="Link address"]').trigger('keydown.enter')
     expect(JSON.stringify(w.emitted('update:modelValue')!.at(-1))).toContain('"href":"https://a.test"')
-    expect(w.find('form').exists()).toBe(false)
+    expect(w.find('input[aria-label="Link address"]').exists()).toBe(false)
     await w.get('[aria-label=Link]').trigger('click')
     await w.get('input[aria-label="Link address"]').setValue('')
-    await w.get('form').trigger('submit')
+    await w.get('input[aria-label="Link address"]').trigger('keydown.enter')
     expect(JSON.stringify(w.emitted('update:modelValue')!.at(-1))).not.toContain('href')
     w.unmount()
   })
@@ -167,6 +170,170 @@ describe('RichEditor', () => {
     const over = await open('x'.repeat(20_010))
     expect(over.get('[role=alert]').text()).toBe('Use at most 20,000 characters.')
     for (const w of [short, near, over]) w.unmount()
+  })
+})
+
+describe('pictures', () => {
+  const ID = 'p'.repeat(32)
+  const file = (name = 'map.png', type = 'image/png', size = 10) => new File([new Uint8Array(size)], name, { type })
+  const open = async (modelValue: Doc = fromText('Words')) => {
+    const w = mount(RichEditor, {
+      props: { modelValue, token: 't', label: 'Update', maxBytes: PAGE_BYTES },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    return w
+  }
+  type W = Awaited<ReturnType<typeof open>>
+  const pick = async (w: W, ...files: File[]) => {
+    const input = w.get('input[type=file]')
+    Object.defineProperty(input.element, 'files', { value: files, configurable: true })
+    await input.trigger('change')
+    await flushPromises()
+  }
+  const last = (w: W) => w.emitted('update:modelValue')?.at(-1)?.[0] as Doc
+  const button = (w: W, text: string) => w.findAll('button').find((b) => b.text() === text)!
+  beforeEach(() => {
+    upload.mockReset()
+    upload.mockResolvedValue({ id: ID, width: 800, height: 600 })
+  })
+  const isPicture = (d: Doc) => {
+    expect(d.content.filter((b) => b.type === 'picture')).toEqual([
+      { type: 'picture', attrs: { id: ID, alt: '', width: 800, height: 600, caption: '' } },
+    ])
+    expect(checkDoc(d, PAGE_BYTES)).not.toHaveProperty('error')
+  }
+  it('are uploaded, then inserted', async () => {
+    const w = await open()
+    expect(w.get('input[type=file]').attributes('accept')).toBe('image/jpeg,image/png,image/webp')
+    await pick(w, file())
+    expect(upload).toHaveBeenCalledTimes(1)
+    expect(upload.mock.calls[0]!.slice(0, 2)).toEqual([expect.any(File), 't'])
+    isPicture(last(w))
+    w.unmount()
+  })
+  it('are inserted where they were asked for, outside lists and quotes', async () => {
+    const list = {
+      type: 'bulletList',
+      content: [{ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'a' }] }] }],
+    }
+    const w = await open({ type: 'doc', content: [list, ...fromText('after').content] } as Doc)
+    let finish: (v: object) => void
+    upload.mockReturnValue(new Promise((r) => (finish = r)))
+    const { editor } = w.vm as any
+    editor.commands.setTextSelection(4)
+    await pick(w, file())
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1)
+    editor.commands.insertContent(' more')
+    expect(JSON.stringify(last(w))).not.toContain('picture')
+    finish!({ id: ID, width: 800, height: 600 })
+    await flushPromises()
+    expect(
+      last(w)
+        .content.map((b) => b.type)
+        .slice(0, 3),
+    ).toEqual(['bulletList', 'picture', 'paragraph'])
+    isPicture(last(w))
+    w.unmount()
+  })
+  it('can be pasted and dropped as files', async () => {
+    const w = await open()
+    const { editor } = w.vm as any
+    const paste = (html: string, files: File[]) =>
+      editor.view.someProp('handlePaste', (f: any) =>
+        f(
+          editor.view,
+          { clipboardData: { files, getData: (t: string) => (t === 'text/html' ? html : '') }, preventDefault() {} },
+          null,
+        ),
+      )
+    expect(paste('', [file()])).toBe(true)
+    await flushPromises()
+    isPicture(last(w))
+    expect(paste('<p>Text from Word</p>', [file()])).toBeFalsy()
+    expect(paste('<img src="https://x/y.png">', [file()])).toBe(true)
+    await flushPromises()
+    expect(upload).toHaveBeenCalledTimes(2)
+    const dropped = editor.view.someProp('handleDrop', (f: any) =>
+      f(editor.view, { dataTransfer: { files: [file()] }, clientX: 0, clientY: 0, preventDefault() {} }, null, false),
+    )
+    expect(dropped).toBe(true)
+    await flushPromises()
+    expect(upload).toHaveBeenCalledTimes(3)
+    w.unmount()
+  })
+  it('say what went wrong, and can be tried again', async () => {
+    upload.mockRejectedValueOnce(new Error('Use a still JPEG, PNG or WebP picture.'))
+    const w = await open()
+    await pick(w, file())
+    expect(w.get('[role=alert]').text()).toContain('Use a still JPEG, PNG or WebP picture.')
+    expect(last(w)).toBeUndefined()
+    await button(w, 'Retry').trigger('click')
+    await flushPromises()
+    isPicture(last(w))
+    expect(w.find('[role=alert]').exists()).toBe(false)
+    upload.mockRejectedValueOnce(new Error('No'))
+    await pick(w, file())
+    await button(w, 'Remove').trigger('click')
+    expect(w.find('[role=alert]').exists()).toBe(false)
+    w.unmount()
+  })
+  it('are refused here when they would be there', async () => {
+    const w = await open()
+    await pick(w, file('a.svg', 'image/svg+xml'))
+    expect(w.text()).toContain('Use a JPEG, PNG or WebP picture.')
+    await pick(w, file('a.png', 'image/png', 10 * 1024 * 1024 + 1))
+    expect(w.text()).toContain('Pictures can be at most 10 MB.')
+    expect(upload).not.toHaveBeenCalled()
+    w.unmount()
+  })
+  it('stop at thirty', async () => {
+    const w = await open()
+    await pick(w, ...Array.from({ length: 31 }, () => file()))
+    await vi.waitFor(() => expect(upload).toHaveBeenCalledTimes(30))
+    expect(w.text()).toContain('Use at most 30 pictures.')
+    w.unmount()
+  })
+  it('say when one is still on its way', async () => {
+    let finish: (v: object) => void
+    upload.mockReturnValue(new Promise((r) => (finish = r)))
+    const w = await open()
+    await pick(w, file())
+    expect(w.emitted('update:busy')!.at(-1)).toEqual([true])
+    finish!({ id: ID, width: 800, height: 600 })
+    await flushPromises()
+    expect(w.emitted('update:busy')!.at(-1)).toEqual([false])
+    w.unmount()
+  })
+  it('have a description and a caption', async () => {
+    const w = await open()
+    await pick(w, file())
+    await vi.waitFor(() => expect(w.find('figure input').exists()).toBe(true))
+    const [alt, caption] = w.findAll('figure input')
+    expect(alt!.attributes('maxlength')).toBe('200')
+    expect(caption!.attributes('maxlength')).toBe('200')
+    await alt!.setValue('A map')
+    await caption!.setValue('The valley')
+    expect(last(w).content.find((b) => b.type === 'picture')!.attrs).toMatchObject({
+      alt: 'A map',
+      caption: 'The valley',
+    })
+    await button(w, 'Remove picture').trigger('click')
+    expect(JSON.stringify(last(w))).not.toContain('picture')
+    w.unmount()
+  })
+  it('keep only sound pieces when pasted from elsewhere', () => {
+    const e = make()
+    e.view.pasteHTML('<figure data-picture="../../evil" data-width="9" data-height="9"></figure><p>x</p>')
+    e.view.pasteHTML(`<figure data-picture="${ID}" data-width="99999" data-height="x"></figure>`)
+    saves(e)
+    expect(JSON.stringify(e.getJSON())).not.toContain('picture')
+    const copy = make({
+      type: 'doc',
+      content: [{ type: 'picture', attrs: { id: ID, alt: 'A', width: 8, height: 6, caption: 'C' } }],
+    } as Doc)
+    const again = make(copy.getHTML())
+    expect(again.getJSON().content![0]).toEqual(copy.getJSON().content![0])
   })
 })
 

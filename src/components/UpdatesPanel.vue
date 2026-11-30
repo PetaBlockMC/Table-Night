@@ -60,7 +60,8 @@ watch(() => props.state.posts.at(-1)?.id, reload)
 
 const { form, found, start, restore, discard, done, cancel } = useWriting(props.token)
 const editing = ref<Post | null>(null),
-  notify = ref(false)
+  notify = ref(false),
+  uploading = ref(false)
 async function editPost(p?: Post) {
   error.value = ''
   editing.value = p ?? null
@@ -108,7 +109,13 @@ const when = (s: string) =>
           ><span class="font-bold">Title</span
           ><input v-model="form.title" required maxlength="100" class="input mt-1 w-full"
         /></label>
-        <RichEditor v-model="form.doc" :token="token" label="Update" :max-bytes="UPDATE_BYTES" />
+        <RichEditor
+          v-model="form.doc"
+          :token="token"
+          v-model:busy="uploading"
+          label="Update"
+          :max-bytes="UPDATE_BYTES"
+        />
         <label v-if="!editing && state.subscribers" class="flex items-center gap-2"
           ><input v-model="notify" type="checkbox" class="checkbox" /> Email {{ state.subscribers }} subscriber{{
             state.subscribers === 1 ? '' : 's'
@@ -116,7 +123,8 @@ const when = (s: string) =>
         >
         <p v-if="error" role="alert" class="font-bold text-error">{{ error }}</p>
         <div class="flex gap-2">
-          <button class="btn btn-primary" :disabled="busy">{{ editing ? 'Save' : 'Post update' }}</button><button
+          <button class="btn btn-primary" :disabled="busy || uploading">
+            {{ uploading ? 'Waiting for a picture…' : editing ? 'Save' : 'Post update' }}</button><button
             type="button"
             class="btn btn-ghost"
             @click="cancel"

@@ -1,12 +1,18 @@
 <script setup lang="ts">
 import { EditorContent, useEditor } from '@tiptap/vue-3'
-import { computed, nextTick, ref, watch } from 'vue'
-import { extensions } from '../lib/editor'
-import { checkDoc, goodLink, isEmpty, MAX_TEXT, toText, type Doc } from '../../shared/richtext'
-const props = defineProps<{ modelValue: Doc; token: string; label: string; maxBytes: number }>()
-const emit = defineEmits<{ 'update:modelValue': [doc: Doc] }>()
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
+import { message } from '../lib/api'
+import { extensions, markUpload, placePicture, unmarkUpload } from '../lib/editor'
+import { PICTURE_TYPES, refuse, uploadPicture } from '../lib/upload'
+import { checkDoc, goodLink, isEmpty, MAX_PICTURES, MAX_TEXT, toText, type Doc } from '../../shared/richtext'
+const props = defineProps<{ modelValue: Doc; token: string; label: string; maxBytes: number; busy?: boolean }>()
+const emit = defineEmits<{
+  'update:modelValue': [doc: Doc]
+  /** A picture is on its way, so this isn't ready to save. */
+  'update:busy': [busy: boolean]
+}>()
 const editor = useEditor({
-  extensions: extensions(),
+  extensions: extensions((files, pos) => addFiles(files, pos)),
   content: props.modelValue,
   editorProps: {
     attributes: { role: 'textbox', 'aria-multiline': 'true', 'aria-label': props.label, class: 'prose-sheet' },
@@ -51,6 +57,7 @@ const toggles: Tool[] = [
   { label: 'Link', text: 'Link', on: is('link'), run: () => openLink() },
 ]
 const actions: Tool[] = [
+  { label: 'Picture', text: 'Picture', run: () => filePicker.value!.click() },
   { label: 'Divider', text: 'Divider', run: () => act().setHorizontalRule().run() },
   { label: 'Undo', text: 'Undo', off: () => !editor.value?.can().undo(), run: () => act().undo().run() },
   { label: 'Redo', text: 'Redo', off: () => !editor.value?.can().redo(), run: () => act().redo().run() },
@@ -84,7 +91,79 @@ function saveLink() {
   else chain.setMark('link', { href }).run()
   address.value = null
 }
+// Pictures are sent one at a time, and only join the document once the server has them.
+interface Upload {
+  key: number
+  file: File
+  share: number
+  error: string
+}
+const uploads = ref<Upload[]>([]),
+  fullUp = ref(false),
+  filePicker = ref<HTMLInputElement>()
+let keys = 0,
+  closed = false
+const pending = computed(() => uploads.value.filter((u) => !u.error).length)
+watch(pending, (n) => emit('update:busy', n > 0), { flush: 'sync' })
+onUnmounted(() => {
+  closed = true
+  if (pending.value) emit('update:busy', false)
+})
+function choose() {
+  const input = filePicker.value!
+  addFiles([...(input.files ?? [])], editor.value!.state.selection.from)
+  input.value = ''
+}
+function addFiles(files: File[], pos: number) {
+  const used = props.modelValue.content.filter((b) => b.type === 'picture').length
+  const idle = !pending.value
+  fullUp.value = false
+  for (const file of files) {
+    const error = refuse(file)
+    if (!error && used + pending.value >= MAX_PICTURES) {
+      fullUp.value = true
+      break
+    }
+    const key = ++keys
+    uploads.value.push({ key, file, share: 0, error })
+    if (!error) markUpload(editor.value!, key, pos)
+  }
+  if (idle) void send()
+}
+async function send() {
+  for (;;) {
+    const u = uploads.value.find((x) => !x.error)
+    if (!u) return
+    try {
+      const p = await uploadPicture(u.file, props.token, (n) => {
+        u.share = n
+      })
+      if (closed) return
+      placePicture(editor.value!, u.key, p)
+      drop(u)
+    } catch (e) {
+      if (closed) return
+      u.error = message(e)
+    }
+  }
+}
+const drop = (u: Upload) => {
+  uploads.value = uploads.value.filter((x) => x.key !== u.key)
+}
+function retry(u: Upload) {
+  const idle = !pending.value
+  u.error = refuse(u.file)
+  u.share = 0
+  if (idle && !u.error) void send()
+}
+function forget(u: Upload) {
+  unmarkUpload(editor.value!, u.key)
+  drop(u)
+}
 const length = computed(() => toText(props.modelValue).length)
+const hasPictures = computed(
+  () => uploads.value.length > 0 || props.modelValue.content.some((b) => b.type === 'picture'),
+)
 const problem = computed(() => {
   if (isEmpty(props.modelValue)) return ''
   const r = checkDoc(props.modelValue, props.maxBytes)
@@ -111,7 +190,7 @@ defineExpose({ editor })
         {{ t.text }}
       </button>
     </div>
-    <form v-if="address !== null" class="editor-row" @submit.prevent.stop="saveLink" @keydown.esc="closeLink">
+    <div v-if="address !== null" class="editor-row" @keydown.esc="closeLink">
       <input
         ref="addressField"
         v-model="address"
@@ -120,10 +199,32 @@ defineExpose({ editor })
         inputmode="url"
         aria-label="Link address"
         placeholder="https://"
-      /><button class="btn btn-primary">{{ address ? 'Set link' : 'Remove link' }}</button
+        @keydown.enter.prevent="saveLink"
+      /><button type="button" class="btn btn-primary" @click="saveLink">
+        {{ address ? 'Set link' : 'Remove link' }}</button
       ><button type="button" class="btn btn-ghost" @click="closeLink">Cancel</button>
       <p v-if="addressError" role="alert" class="w-full font-bold text-error">{{ addressError }}</p>
-    </form>
+    </div>
+    <input
+      ref="filePicker"
+      type="file"
+      multiple
+      hidden
+      :accept="PICTURE_TYPES.join(',')"
+      aria-label="Choose pictures"
+      @change="choose"
+    />
+    <div v-for="u in uploads" :key="u.key" class="editor-row items-center">
+      <span class="min-w-0 flex-1 break-words">{{ u.file.name }}</span>
+      <template v-if="u.error">
+        <p role="alert" class="font-bold text-error">{{ u.error }}</p>
+        <button v-if="!refuse(u.file)" type="button" class="btn btn-sm" @click="retry(u)">Retry</button
+        ><button type="button" class="btn btn-sm btn-ghost" @click="forget(u)">Remove</button>
+      </template>
+      <progress v-else class="progress w-32" :value="u.share" max="1" :aria-label="`Uploading ${u.file.name}`" />
+    </div>
+    <p v-if="fullUp" role="alert" class="px-3 pt-2 font-bold text-error">Use at most {{ MAX_PICTURES }} pictures.</p>
+    <p v-if="hasPictures" class="px-3 pt-2 text-sm">Anyone with a picture's address can see it.</p>
     <EditorContent :editor="editor" />
     <p v-if="problem" role="alert" class="px-3 pb-2 font-bold text-error">{{ problem }}</p>
     <p v-else-if="length >= 18000" class="px-3 pb-2 text-sm">
