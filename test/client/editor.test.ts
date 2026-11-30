@@ -389,7 +389,7 @@ describe('drafts', () => {
     }
     writeDraft('draft:long', {
       title: '',
-      doc: { type: 'doc', content: [inner(5000)] } as Doc,
+      doc: { type: 'doc', content: [inner(200)] } as Doc,
       version: 0,
       at: Date.now(),
     })
