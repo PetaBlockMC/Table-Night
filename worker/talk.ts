@@ -99,17 +99,18 @@ export class TableTalk extends DurableObject<Env> {
   }
   /** Chats made before there were pictures get their tables too. */
   private extend() {
-    if (this.rows("SELECT 1 FROM sqlite_master WHERE name = 'pictures'").length) return
     // gone: what was deleted lately, so that sending it again after a lost connection doesn't bring it back.
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS gone (member TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS gone_by_key ON gone (member, key);`)
+    if (this.rows("SELECT 1 FROM sqlite_master WHERE name = 'pictures'").length) return
     this.ctx.storage.sql.exec(`
       ALTER TABLE messages ADD COLUMN picture TEXT;
       ALTER TABLE messages ADD COLUMN width INTEGER;
       ALTER TABLE messages ADD COLUMN height INTEGER;
       CREATE INDEX messages_by_picture ON messages (picture);
       CREATE TABLE pictures (id TEXT PRIMARY KEY, member TEXT NOT NULL, dm INTEGER NOT NULL, width INTEGER NOT NULL,
-        height INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE gone (member TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL);
-      CREATE INDEX gone_by_key ON gone (member, key);`)
+        height INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0);`)
   }
 
   // ---- Where everyone is ----
