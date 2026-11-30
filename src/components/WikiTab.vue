@@ -109,8 +109,10 @@ async function close() {
 async function saved(id: string) {
   const old = mode.value === 'edit'
   mode.value = null
-  if (old) await view.value?.reload()
-  else {
+  if (old) {
+    await view.value?.reload()
+    document.querySelector<HTMLElement>('[data-edit]')?.focus()
+  } else {
     chosen.value = true
     emit('open', id)
   }

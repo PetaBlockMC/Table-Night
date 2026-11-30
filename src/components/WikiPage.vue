@@ -75,8 +75,9 @@ defineExpose({ page, reload: () => load(false) })
         aria-label="Pages in this section"
         class="mt-8 flex flex-wrap justify-between gap-2 border-t border-base-300 pt-4"
       >
-        <button v-if="previous" class="btn" @click="emit('open', previous.id)">Previous: {{ previous.title }}</button
-        ><button v-if="next" class="btn ml-auto" @click="emit('open', next.id)">Next: {{ next.title }}</button>
+        <button v-if="previous" class="btn long" @click="emit('open', previous.id)">
+          Previous: {{ previous.title }}</button
+        ><button v-if="next" class="btn long ml-auto" @click="emit('open', next.id)">Next: {{ next.title }}</button>
       </nav>
     </template>
   </article>

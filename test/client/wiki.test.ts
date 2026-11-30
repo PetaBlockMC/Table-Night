@@ -354,6 +354,7 @@ describe('writing', () => {
       ],
     ])
     expect(w.find('form').exists()).toBe(false)
+    expect(document.activeElement!.textContent!.trim()).toBe('Edit')
   })
   it('changes the cover', async () => {
     upload.mockResolvedValueOnce({ id: 'q'.repeat(32), width: 8, height: 4 })

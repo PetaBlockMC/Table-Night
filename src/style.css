@@ -977,6 +977,15 @@ header.on-art .sheet {
   font-size: 0.8rem;
   font-weight: 700;
 }
+.btn.long {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--size);
+  padding-block: 0.5rem;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
 .page-tools {
   display: flex;
   flex-wrap: wrap;

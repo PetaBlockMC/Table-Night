@@ -65,7 +65,8 @@ function rename(s: WikiSection, e: Event) {
             ↓</button
           ><button
             type="button"
-            class="btn btn-sm btn-ghost ml-auto text-error"
+            class="btn btn-sm btn-ghost ml-auto"
+            :class="!s.pages.length && 'text-error'"
             :aria-label="`Delete ${s.name}`"
             :title="s.pages.length ? 'Move or delete its pages first.' : undefined"
             :disabled="!!s.pages.length"
