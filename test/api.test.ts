@@ -114,6 +114,8 @@ it('runs the game home page, DM only', async () => {
   }
   for (const [d, b] of [['2026-02-05', {}], ['2027-02-30', {}], ['2027-02-06', { time: '25:00' }], ['2027-02-06', { place: 'x'.repeat(121) }]] as const)
     expect((await call('PUT', `/dm/games/${d}`, gm, b)).status).toBe(400)
+  expect((await call('PATCH', '/dm/campaign', gm, { info: 'Lost', infoBase: 'stale' })).status).toBe(409)
+  expect((await call('PATCH', '/dm/campaign', gm, { info: 'Bring dice\nand snacks!', infoBase: 'Bring dice\nand snacks' })).status).toBe(200)
   // a preferences save must not wipe the info
   await call('PATCH', '/dm/campaign', gm, { openJoin: false })
   expect((await call('GET', '/state', gm)).data.campaign.info).toContain('snacks')
@@ -148,6 +150,14 @@ it('email signup needs a link, Turnstile and confirmation, and can be left', asy
   await join(p, 'pip@x.test')
   await call('DELETE', `/dm/members/${(await call('GET', '/state', p)).data.me.id}`, gm)
   expect(await (env as any).DB.prepare("SELECT count(*) n FROM subscribers").first('n')).toBe(0)
+})
+it('does not use up tries when a send fails', async () => {
+  const send = vi.spyOn(mailer, 'send').mockRejectedValue(new Error('down'))
+  const gm = await create(), go = async () => (await call('POST', '/subscribe', gm, { email: 'a@x.test', turnstile: 'subscribe' })).status
+  for (let i = 0; i < 4; i++) expect(await go()).toBe(502)
+  expect((await call('GET', '/state', gm)).data.subscription).toBeNull()
+  send.mockResolvedValue()
+  expect(await go()).toBe(201)
 })
 it('limits signups per person', async () => {
   vi.spyOn(mailer, 'send').mockResolvedValue()

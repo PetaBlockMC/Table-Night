@@ -216,7 +216,9 @@ app.post('/subscribe', async (c) => {
   } catch (e) {
     console.error(JSON.stringify({ message: 'confirm email failed', error: mailError(e) }))
     await c.env.DB.prepare('DELETE FROM subscribers WHERE member_id = ? AND active = 0').bind(me.id).run()
-    return c.json({ error: 'The confirmation email could not be sent. Check the address and try again later.' }, 502)
+    // A send we couldn't make shouldn't use up anyone's tries.
+    for (const scope of [`signup:${me.id}`, `signup:${me.campaign_id}`, 'email:*']) await within(c, scope, Infinity, -1)
+    return c.json({ error: 'The confirmation email could not be sent. Check the address, then try again in a few minutes.' }, 502)
   }
   return c.json({ ok: true }, 201)
 })
@@ -258,7 +260,7 @@ app.post('/chat', async (c) => {
   if (!Array.isArray(b.messages) || !b.messages.length || b.messages.length > 12) return fail(400, 'Type a message first.')
   const messages = b.messages.map((m: unknown): ChatMessage => {
     const { role, content } = (m ?? {}) as Partial<ChatMessage>
-    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim() || content.length > 2000) return fail(400, 'Messages must be 1 to 1,000 characters.')
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim() || content.length > 4000) return fail(400, 'Messages must be 1 to 1,000 characters.')
     if (role === 'user' && content.length > 1000) return fail(400, 'Messages must be 1 to 1,000 characters.')
     return { role, content }
   })
@@ -271,10 +273,10 @@ app.post('/chat', async (c) => {
   await countChat(c, state.campaign.id)
   let answer: Awaited<ReturnType<typeof ask>>
   try { answer = await ask(c.env.AI, state, messages, today) } catch (e) {
-    console.error(JSON.stringify({ message: 'chat failed', error: e instanceof Error ? e.name : 'unknown' }))
+    console.error(JSON.stringify({ message: 'chat failed', error: e instanceof Error ? e.name : 'unknown', code: e instanceof Error ? e.message.match(/^\w*:? ?\d{4}/)?.[0] : undefined }))
     return c.json({ error: 'The Sage could not answer. Try again.' }, 502)
   }
-  const { proposal, problems } = buildProposal(answer.calls, { year: state.campaign.year, marks: state.availability[state.me.id] ?? {}, today, isDm: state.me.isDm })
+  const { proposal, problems } = buildProposal(answer.calls, { year: state.campaign.year, marks: state.availability[state.me.id] ?? {}, today, isDm: state.me.isDm, info: state.campaign.info, games: state.games })
   const note = problems.length ? `I left out: ${problems.join('; ')}.` : ''
   const reply = [answer.text || (proposal ? 'Here is what I would change.' : ''), note].filter(Boolean).join('\n') || "I didn't catch that. Could you say it another way?"
   return c.json({ reply, proposal } satisfies ChatReply)
@@ -313,7 +315,10 @@ dm.patch('/campaign', async (c) => {
   const prefs = b.prefs === undefined ? k.prefs : JSON.stringify(parsePrefs(b.prefs, k.year))
   const info = b.info === undefined ? k.info : prose(b.info, 'Game info', 5000)
   const open = typeof b.openJoin === 'boolean' ? Number(b.openJoin) : k.open_join
-  await c.env.DB.prepare('UPDATE campaigns SET name = ?, prefs = ?, open_join = ?, info = ? WHERE id = ?').bind(name, prefs, open, info, k.id).run()
+  // With infoBase, save only if the info hasn't changed since it was read.
+  const base = typeof b.infoBase === 'string' ? b.infoBase : null
+  const r = await c.env.DB.prepare('UPDATE campaigns SET name = ?1, prefs = ?2, open_join = ?3, info = ?4 WHERE id = ?5 AND (?6 IS NULL OR info = ?6)').bind(name, prefs, open, info, k.id, base).run()
+  if (!r.meta.changes) fail(409, 'The game info changed since this was written. Nothing was saved; ask again.')
   return c.json({ ok: true })
 })
 const SEE_PAGE = 'Open your private Table Night link to see the game page.'

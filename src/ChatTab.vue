@@ -3,15 +3,15 @@ import { nextTick, ref } from 'vue'
 import TurnstileBox from './TurnstileBox.vue'
 import { api, message } from './lib/api'
 import type { ChatMessage, ChatReply, Proposal } from '../shared/assistant'
-const props = defineProps<{ token: string; isDm: boolean; today: string; beforeSend: () => Promise<void>; apply: (p: Proposal) => Promise<void> }>()
-interface Entry { role: 'user' | 'assistant'; text: string; proposal?: Proposal; outcome?: 'applied' | 'dismissed' }
+const props = defineProps<{ token: string; isDm: boolean; today: string; beforeSend: () => Promise<void>; subscribers: number; apply: (p: Proposal, notify: boolean) => Promise<string> }>()
+interface Entry { role: 'user' | 'assistant'; text: string; proposal?: Proposal; outcome?: 'applied' | 'dismissed'; notify?: boolean; notice?: string; draft?: string }
 // Kept only in this page's memory: closing the tab forgets it.
 const log = ref<Entry[]>([]), open = ref(false), draft = ref(''), busy = ref(false), applying = ref(false), error = ref('')
 // Each message spends one single-use Turnstile token.
 const check = ref(''), widget = ref<InstanceType<typeof TurnstileBox>>()
 const scroller = ref<HTMLElement>(), input = ref<HTMLTextAreaElement>(), tab = ref<HTMLButtonElement>()
 const IDEAS = props.isDm
-  ? ['Play every other Saturday, starting around mid January', 'We need at least 3 players', "I'm free the first and third Friday of each month"]
+  ? ['Play every other Saturday, starting around mid January', 'Write an update: session one is coming, bring level 3 characters', "I'm free the first and third Friday of each month"]
   : ["I'm free every Friday except in July", 'Last Saturday of each month is a maybe', 'When can everyone play next?']
 async function bottom() { await nextTick(); scroller.value?.scrollTo({ top: scroller.value.scrollHeight }) }
 async function toggle(to: boolean) {
@@ -20,7 +20,7 @@ async function toggle(to: boolean) {
   await nextTick()
   if (to) { input.value?.focus(); void bottom() } else tab.value?.focus()
 }
-const forModel = (e: Entry): ChatMessage => ({ role: e.role, content: (e.text + (e.proposal ? `\n[Proposed: ${e.proposal.lines.join('; ')}. ${e.outcome === 'applied' ? 'The user applied it.' : 'Not applied.'}]` : '')).slice(0, 2000) })
+const forModel = (e: Entry): ChatMessage => ({ role: e.role, content: (e.text + (e.proposal ? `\n[Proposed: ${e.proposal.lines.join('; ')}. ${e.outcome === 'applied' ? 'The user applied it.' : 'Not applied.'}${e.draft ?? ''}]` : '')).slice(0, 4000) })
 async function send(text = draft.value) {
   const t = text.trim()
   if (!t || !check.value || busy.value || applying.value) return
@@ -31,12 +31,12 @@ async function send(text = draft.value) {
   try {
     await props.beforeSend()
     const r = await api<ChatReply>('POST', '/chat', props.token, { messages: log.value.slice(-11).map(forModel), today: props.today, turnstile })
-    log.value.push({ role: 'assistant', text: r.reply, ...(r.proposal && { proposal: r.proposal }) })
+    log.value.push({ role: 'assistant', text: r.reply, ...(r.proposal && { proposal: r.proposal, draft: r.proposal.post || r.proposal.info ? ` Draft: ${JSON.stringify({ update: r.proposal.post, info: r.proposal.info?.text }).slice(0, 2500)}` : '' }) })
   } catch (e) { error.value = message(e); log.value.pop(); draft.value = t } finally { busy.value = false; widget.value?.reset(); await bottom(); input.value?.focus() }
 }
 async function accept(e: Entry) {
   applying.value = true; error.value = ''
-  try { await props.apply(e.proposal!); e.outcome = 'applied' } catch (x) { error.value = message(x) } finally { applying.value = false; void bottom() }
+  try { e.notice = await props.apply(e.proposal!, !!e.notify); e.outcome = 'applied' } catch (x) { error.value = message(x) } finally { applying.value = false; void bottom() }
 }
 </script>
 <template>
@@ -52,7 +52,12 @@ async function accept(e: Entry) {
           <p class="break-words whitespace-pre-wrap"><span class="sr-only">{{ e.role === 'user' ? 'You: ' : 'Sage: ' }}</span>{{ e.text }}</p>
           <div v-if="e.proposal" class="mt-2 border-2 border-primary p-3">
             <ul class="list-disc space-y-1 pl-4"><li v-for="l in e.proposal.lines" :key="l" class="break-words">{{ l }}</li></ul>
-            <p v-if="e.outcome" class="mt-2 font-bold">{{ e.outcome === 'applied' ? 'Applied' : 'Not applied' }}</p>
+            <template v-if="!e.outcome">
+              <div v-if="e.proposal.post" class="mt-3 space-y-2"><label class="block"><span class="font-bold">Update title</span><input v-model="e.proposal.post.title" maxlength="100" class="input mt-1 w-full"></label><label class="block"><span class="font-bold">Update</span><textarea v-model="e.proposal.post.body" maxlength="5000" rows="6" class="textarea mt-1 w-full" /></label></div>
+              <label v-if="e.proposal.info" class="mt-3 block"><span class="font-bold">Game info will read</span><textarea v-model="e.proposal.info.text" maxlength="5000" rows="8" class="textarea mt-1 w-full" /></label>
+              <label v-if="subscribers && (e.proposal.post || e.proposal.games.length)" class="mt-3 flex items-center gap-2"><input v-model="e.notify" type="checkbox" class="checkbox"> Email {{ subscribers }} subscriber{{ subscribers === 1 ? '' : 's' }}</label>
+            </template>
+            <p v-if="e.outcome" class="mt-2 font-bold">{{ e.outcome === 'applied' ? 'Applied' : 'Not applied' }}{{ e.notice ? `. ${e.notice}` : '' }}</p>
             <div v-else class="mt-3 flex gap-2"><button type="button" class="btn btn-primary btn-sm" :disabled="applying" @click="accept(e)">Apply</button><button type="button" class="btn btn-sm" :disabled="applying" @click="e.outcome = 'dismissed'">No thanks</button></div>
           </div>
         </div>

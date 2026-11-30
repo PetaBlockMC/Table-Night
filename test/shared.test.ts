@@ -65,7 +65,7 @@ describe('planner', () => {
 })
 it('dates', () => { expect(addMonths('2027-01-31', 1)).toBe('2027-02-28'); expect(isDate('2027-02-30')).toBe(false) })
 describe('assistant proposals', () => {
-  const o = { year: 2027, marks: { '2027-07-02': 'yes' } as const, today: '2027-01-01', isDm: false }
+  const o = { year: 2027, marks: { '2027-07-02': 'yes' } as const, today: '2027-01-01', isDm: false, info: 'Old', games: [{ id: 'g', date: '2027-02-05', time: '18:30', place: 'Inn', note: '' }] }
   it('applies calls in order, so exceptions win', () => {
     const { proposal } = buildProposal([
       { name: 'mark_pattern', args: { mode: 'weekday', weekdays: [5], status: 'yes' } },
@@ -80,6 +80,18 @@ describe('assistant proposals', () => {
       const r = buildProposal([c], o)
       expect(r.proposal).toBeNull(); expect(r.problems).toHaveLength(1)
     }
+  })
+  it('edits the game page for the DM only, keeping unmentioned details', () => {
+    const calls = [{ name: 'remove_game', args: { date: '2027-02-05' } }, { name: 'schedule_game', args: { date: '2027-02-12', time: '19:00' } },
+      { name: 'write_update', args: { title: 'T', body: 'B' } }, { name: 'edit_info', args: { mode: 'append', text: 'New' } }]
+    expect(buildProposal(calls, o).proposal).toBeNull()
+    expect(buildProposal(calls, { ...o, isDm: true }).proposal).toMatchObject({ post: { title: 'T' }, info: { text: 'Old\nNew', base: 'Old' }, games: [{ remove: true }, { date: '2027-02-12', place: '' }] })
+    expect(buildProposal([{ name: 'schedule_game', args: { date: '2027-02-05', time: '20:00' } }], { ...o, isDm: true }).proposal!.games).toMatchObject([{ time: '20:00', place: 'Inn' }])
+  })
+  it('drops bad game page edits', () => {
+    for (const c of [{ name: 'schedule_game', args: { date: '2026-12-31' } }, { name: 'schedule_game', args: { date: '2027-03-05', time: '6pm' } }, { name: 'remove_game', args: { date: '2027-03-05' } },
+      { name: 'write_update', args: { title: 'x', body: '' } }, { name: 'edit_info', args: { mode: 'x', text: 'y' } }, { name: 'edit_info', args: { mode: 'replace', text: 'y'.repeat(5001) } }])
+      expect(buildProposal([c], { ...o, isDm: true })).toMatchObject({ proposal: null, problems: [expect.any(String)] })
   })
   it('refuses an oversized request whole', () => {
     expect(buildProposal(Array(21).fill({ name: 'mark_dates', args: { dates: ['2027-01-05'], status: 'yes' } }), o).proposal).toBeNull()

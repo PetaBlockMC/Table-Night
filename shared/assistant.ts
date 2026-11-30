@@ -1,10 +1,17 @@
-import { CADENCES, MAX_MEMBERS, type Cadence, type Marks, type Prefs, type Status } from './types'
+import { CADENCES, MAX_MEMBERS, type Cadence, type Game, type Marks, type Prefs, type Status } from './types'
 import { MONTHS, WEEKDAYS_LONG, addDays, isDate, pretty, yearDates } from './dates'
 import { copyWeek, matchPattern, plan, type Change } from './patterns'
 
 export interface ChatMessage { role: 'user' | 'assistant'; content: string }
 export interface SettingsPatch { name?: string; openJoin?: boolean; prefs?: Partial<Prefs> }
-export interface Proposal { changes: Change; settings: SettingsPatch; lines: string[] }
+export interface GameChange { date: string; remove: boolean; time: string; place: string; note: string }
+export interface Proposal {
+  changes: Change; settings: SettingsPatch; lines: string[]
+  games: GameChange[]
+  post: { title: string; body: string } | null
+  /** base is the text this was written against, so a newer edit is never overwritten. */
+  info: { text: string; base: string } | null
+}
 export interface ChatReply { reply: string; proposal: Proposal | null }
 export interface ToolCall { name: string; args: Record<string, unknown> }
 
@@ -19,8 +26,11 @@ const list = (a: string[]) => a.length < 2 ? a.join('') : `${a.slice(0, -1).join
  * Turns the model's tool calls into exact changes. The model's arguments are untrusted:
  * anything malformed is dropped and reported, never guessed at.
  */
-export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks; today: string; isDm: boolean }): { proposal: Proposal | null; problems: string[] } {
+export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks; today: string; isDm: boolean; info: string; games: Game[] }): { proposal: Proposal | null; problems: string[] } {
   const changes: Change = {}, settings: SettingsPatch = {}, lines: string[] = [], problems: string[] = []
+  const games = new Map<string, GameChange>()
+  let post: Proposal['post'] = null, info: string | null = null
+  const str = (v: unknown, max: number): string | null => typeof v === 'string' && v.trim().length <= max ? v.replace(/\r\n?/g, '\n').trim() : null
   const marks: Marks = { ...o.marks }
   const take = (c: Change, label: string) => {
     const n = Object.keys(c).length, replaced = Object.keys(c).filter((d) => o.marks[d]).length
@@ -64,6 +74,32 @@ export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks
     } else if (name === 'copy_week') {
       if (!isDate(a.source) || !a.source.startsWith(String(o.year)) || !Number.isInteger(a.every) || !inRange(1, 26)(a.every as number)) { problems.push('a week I could not read'); continue }
       take(copyWeek(o.year, a.source, a.every as number, marks, o.today, a.only_blank === true), `Copy the week of ${pretty(a.source)} every ${a.every === 1 ? 'week' : `${a.every} weeks`}`)
+    } else if (name === 'schedule_game' || name === 'remove_game' || name === 'write_update' || name === 'edit_info') {
+      if (!o.isDm) { problems.push('the game page, which only the DM can change'); continue }
+      if (name === 'write_update') {
+        const title = str(a.title, 100), text = str(a.body, 5000)
+        if (!title || !text) problems.push('an update without a usable title and text')
+        else if (post) problems.push('a second update; I can write one at a time')
+        else { post = { title: title.replace(/\s+/g, ' '), body: text }; lines.push(`Post an update: ${post.title}`) }
+      } else if (name === 'edit_info') {
+        const t = str(a.text, 5000), old: string = info ?? o.info
+        const full: string | null = t === null ? null : a.mode === 'append' ? [old, t].filter(Boolean).join('\n') : a.mode === 'replace' ? t : null
+        if (full === null || full.length > 5000) problems.push('a game info edit that was unclear or over 5,000 characters')
+        else { info = full; lines.push(full ? a.mode === 'append' ? 'Add to the game info' : 'Replace the game info' : 'Clear the game info') }
+      } else {
+        const d = a.date, had = o.games.find((g) => g.date === d)
+        if (!isDate(d) || !d.startsWith(String(o.year)) || d < o.today) { problems.push(`a game date that has passed or is outside ${o.year}`); continue }
+        if (name === 'remove_game') {
+          if (!had) { problems.push(`the game on ${pretty(d)}, which isn't scheduled`); continue }
+          games.set(d, { date: d, remove: true, time: '', place: '', note: '' }); lines.push(`Remove the game: ${pretty(d)}`)
+          continue
+        }
+        // Anything not mentioned stays as it was.
+        const time = a.time === undefined ? had?.time ?? '' : str(a.time, 5), place = a.place === undefined ? had?.place ?? '' : str(a.place, 120), note = a.note === undefined ? had?.note ?? '' : str(a.note, 500)
+        if (time === null || place === null || note === null || (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) { problems.push('a game time, place or note I could not use'); continue }
+        games.set(d, { date: d, remove: false, time, place, note })
+        lines.push(`${had ? 'Update the game' : 'Schedule a game'}: ${[pretty(d) + (time ? ` at ${time}` : ''), place, note].filter(Boolean).join(', ')}`)
+      }
     } else if (name === 'change_settings') {
       if (!o.isDm) { problems.push('campaign settings, which only the DM can change'); continue }
       const p: Partial<Prefs> = {}
@@ -94,8 +130,9 @@ export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks
   }
   // Later calls can undo earlier ones; keep only real differences.
   for (const [d, s] of Object.entries(changes)) if ((o.marks[d] ?? null) === s) delete changes[d]
-  const any = Object.keys(changes).length || Object.keys(settings).length
-  return { proposal: any ? { changes, settings, lines } : null, problems: [...problems, ...(any ? [] : lines)] }
+  const infoChange = info !== null && info !== o.info ? { text: info, base: o.info } : null
+  const any = Object.keys(changes).length || Object.keys(settings).length || games.size || post || infoChange
+  return { proposal: any ? { changes, settings, lines, games: [...games.values()].sort((x, y) => Number(y.remove) - Number(x.remove)), post, info: infoChange } : null, problems: [...problems, ...(any ? [] : lines)] }
 }
 
 export const marksByMonth = (year: number, marks: Marks, from: string) => {

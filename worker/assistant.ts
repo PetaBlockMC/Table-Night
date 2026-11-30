@@ -30,7 +30,15 @@ const tools = (isDm: boolean) => [
     cadence: { type: 'string', enum: Object.keys(CADENCES) }, start_date: { type: 'string', description: 'First session, on or around YYYY-MM-DD' },
     start_flex: { type: 'integer', enum: [0, 3, 7, 14], description: 'Days the start can move' }, weekdays: arr(`Preferred nights. ${DAYS}. Empty means any.`),
     min_players: { type: 'integer', description: 'Players needed besides the DM, 1-10. 0 means everyone.' },
-    campaign_name: { type: 'string' }, open_join: { type: 'boolean', description: 'Whether players can add themselves' } }, [])] : []),
+    campaign_name: { type: 'string' }, open_join: { type: 'boolean', description: 'Whether players can add themselves' } }, []),
+  tool('schedule_game', 'Propose confirming a game, or changing one already confirmed on that date. Leave out anything not mentioned.', {
+    date: { type: 'string', description: 'YYYY-MM-DD' }, time: { type: 'string', description: 'Start, 24-hour HH:MM. Evening is likely if unstated: "6:30" is 18:30.' },
+    place: { type: 'string', description: 'At most 120 characters' }, note: { type: 'string', description: 'At most 500 characters' } }, ['date']),
+  tool('remove_game', 'Propose removing a confirmed game. To move a game, remove it and schedule the new date with the same time, place and note.', { date: { type: 'string', description: 'YYYY-MM-DD' } }, ['date']),
+  tool('write_update', 'Propose one post for the game page, written as the DM to the players.', {
+    title: { type: 'string', description: 'At most 100 characters' }, body: { type: 'string', description: 'Plain text. Say only what the DM told you; invent no plot, dates or rules.' } }, ['title', 'body']),
+  tool('edit_info', 'Propose an edit to the game info.', { mode: { type: 'string', enum: ['append', 'replace'], description: 'append adds text at the end. replace needs the COMPLETE new text, keeping everything not being changed.' },
+    text: { type: 'string' } }, ['mode', 'text'])] : []),
 ]
 
 const batch = (isDm: boolean) => [tool('propose', 'Propose every change the user asked for, in order, in one call.', {
@@ -45,7 +53,7 @@ function system(s: State, today: string): string {
   const sched = planSchedule(s, today).slice(0, 8).map((x) => x.night ? night(x.night) : `around ${x.ideal}: no night works yet`)
   return `You are the Sage, the assistant inside Table Night, a D&D availability calendar for ${s.campaign.year}. Be brief, plain and friendly, with at most a light touch of fantasy. Plain text only, no markdown.
 
-You help one user: ${s.me.isDm ? 'the DM, who can change campaign settings and their own availability' : 'a player, who can change only their own availability. Only the DM can change campaign settings'}.
+You help one user: ${s.me.isDm ? 'the DM, who can change campaign settings, games, updates, game info and their own availability' : 'a player, who can change only their own availability. Only the DM can change campaign settings or the game page'}.
 Nobody can change another person's availability here, and you cannot add or remove people or make links${s.me.isDm ? ' (that is in the Party tab)' : ''}.
 
 Rules:
@@ -55,6 +63,8 @@ Rules:
 - How often to play, when to start and which nights to play are campaign settings, not availability. Mark availability only when the user speaks of being free, busy or unsure.
 - Weekends are Saturday and Sunday. Weeknights are Monday to Friday. The preferred weekdays never limit what the user says about their own availability.
 - Either ask a question or propose, never both.
+- You never send email. Whether to email is a checkbox the DM sees before applying, and it starts off.
+- You cannot delete or edit posted updates; that is done on the Home page.
 - Use they/them for everyone.
 - If the user asks a question, answer it from DATA and propose nothing. Actions apply in order, so exceptions come later. An exception to being free means no, not clear.
 - "Not free on Tuesdays" says nothing about other days. Change only what was asked.
@@ -67,7 +77,9 @@ ${JSON.stringify({ campaign: s.campaign.name, user: s.me.name, party: s.members.
 Settings: ${CADENCES[p.cadence]}, first session around ${p.startDate} (${p.startFlex} days either way), preferred weekdays ${JSON.stringify(p.weekdays)} (${DAYS}; empty means any), players needed ${p.minPlayers || 'everyone'}${s.me.isDm ? `, self-join ${s.campaign.openJoin ? 'on' : 'off'}` : ''}
 The user's answers from today:
 ${marksByMonth(s.campaign.year, s.availability[s.me.id] ?? {}, today)}
-Confirmed games: ${JSON.stringify(s.games.filter((g) => g.date >= today).slice(0, 8).map(({ date, time, place }) => ({ date, day: WEEKDAYS[weekday(date)], time, place })))}
+Confirmed games: ${JSON.stringify(s.games.filter((g) => g.date >= today).slice(0, 8).map(({ date, time, place, note }) => ({ date, day: WEEKDAYS[weekday(date)], time, place, note })))}
+Game info: ${JSON.stringify(s.campaign.info)}
+Latest updates: ${JSON.stringify(s.posts.slice(0, 3).map((p) => ({ title: p.title, body: p.body.slice(0, 600) })))}
 No answers at all yet: ${s.members.filter((m) => !Object.keys(s.availability[m.id] ?? {}).length).map((m) => m.name).join(', ') || 'nobody, everyone has answered something'}
 Suggested sessions:
 ${sched.join('\n') || 'none'}

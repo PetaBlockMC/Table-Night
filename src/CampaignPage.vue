@@ -102,19 +102,36 @@ const partyCell = (d: string): Cell => {
     label: `${coming} of ${state.value!.members.length} can play${chosen.value.has(d) ? ', suggested session' : ''}` }
 }
 // The chat never saves anything itself; this runs only when the person presses Apply.
-async function applyProposal(p: Proposal) {
+// Finished parts are cleared as they go, so retrying after a failure can't repeat a post or an email.
+async function applyProposal(p: Proposal, notify: boolean): Promise<string> {
   const s = state.value
-  if (!s) return
+  if (!s) return ''
+  let sent = 0, failed = 0, note = ''
+  const count = (r: { sent?: number; failed?: number; note?: string }) => { sent += r.sent ?? 0; failed += r.failed ?? 0; note ||= r.note ?? '' }
   const { prefs, ...rest } = p.settings
-  if (Object.keys(p.settings).length) {
-    await api('PATCH', '/dm/campaign', props.token, { ...rest, ...(prefs && { prefs: { ...s.campaign.prefs, ...prefs } }) })
-    await load()
-  }
-  if (Object.keys(p.changes).length) {
-    apply(p.changes)
-    await flush()
-    if (save.value === 'failed') throw new Error(saveError.value)
-  }
+  try {
+    if (Object.keys(p.settings).length || p.info) {
+      await api('PATCH', '/dm/campaign', props.token, { ...rest, ...(prefs && { prefs: { ...s.campaign.prefs, ...prefs } }), ...(p.info && { info: p.info.text, infoBase: p.info.base }) })
+      p.settings = {}; p.info = null
+    }
+    while (p.games[0]) {
+      const { date, remove, ...g } = p.games[0]
+      count(remove ? await api('DELETE', `/dm/games/${date}${notify ? '?notify=1' : ''}`, props.token) : await api('PUT', `/dm/games/${date}`, props.token, { ...g, notify }))
+      p.games.shift()
+    }
+    if (p.post) { count(await api('POST', '/dm/posts', props.token, { ...p.post, notify })); p.post = null }
+    if (Object.keys(p.changes).length) {
+      apply(p.changes)
+      await flush()
+      if (save.value === 'failed') throw new Error(saveError.value)
+    }
+  } finally { void load() }
+  return note || (sent || failed ? `Emailed ${sent}${failed ? `; ${failed} could not be sent` : ''}.` : '')
+}
+const rename = ref<string | null>(null), renaming = ref(false), renameError = ref('')
+async function saveName() {
+  renaming.value = true; renameError.value = ''
+  try { await api('PATCH', '/dm/campaign', props.token, { name: rename.value }); rename.value = null; await load() } catch (e) { renameError.value = message(e) } finally { renaming.value = false }
 }
 const prefsKey = computed(() => JSON.stringify([state.value?.campaign.name, state.value?.campaign.prefs]))
 const rekey = (t: string) => { location.replace(`#/me/${t}`) }
@@ -125,7 +142,10 @@ const url = computed(() => linkFor('me', props.token))
   <p v-else-if="!state" class="p-10">Unrolling the map…</p>
   <div v-else class="mx-auto max-w-7xl px-4 pb-28 pt-6">
     <header class="flex flex-wrap items-end justify-between gap-3">
-      <div class="min-w-0"><h1 class="text-5xl break-words">{{ state.campaign.name }}</h1><p class="mt-1">{{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}</p></div>
+      <div class="min-w-0">
+        <form v-if="rename !== null" class="flex flex-wrap gap-2" @submit.prevent="saveName"><input v-model="rename" required maxlength="60" aria-label="Game name" class="input input-lg w-full max-w-md font-display text-3xl sm:w-96" @keydown.esc="rename = null"><button class="btn btn-primary btn-lg" :disabled="renaming">Save</button><button type="button" class="btn btn-ghost btn-lg" @click="rename = null">Cancel</button></form>
+        <div v-else class="flex flex-wrap items-end gap-3"><h1 class="text-5xl break-words">{{ state.campaign.name }}</h1><button v-if="state.me.isDm" class="btn btn-sm" @click="rename = state.campaign.name">Rename</button></div>
+        <p v-if="renameError" role="alert" class="font-bold text-error">{{ renameError }}</p><p class="mt-1">{{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}</p></div>
       <button class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">Save my private link</button>
     </header>
     <div v-if="showLink" class="room mt-4 max-w-2xl p-4"><p class="mb-2">This link is your key. Bookmark it to come back, and don't share it: anyone with it can change your answers.</p><CopyLink :url="url" label="Your private link" /></div>
@@ -172,6 +192,6 @@ const url = computed(() => linkFor('me', props.token))
     </template>
 
     <PartyPanel v-else :key="prefsKey" :state="state" :token="token" :counts="counts" @refresh="load" @rekey="rekey" />
-    <ChatTab :token="token" :is-dm="state.me.isDm" :today="today" :before-send="flush" :apply="applyProposal" />
+    <ChatTab :token="token" :is-dm="state.me.isDm" :subscribers="state.subscribers ?? 0" :today="today" :before-send="flush" :apply="applyProposal" />
   </div>
 </template>
