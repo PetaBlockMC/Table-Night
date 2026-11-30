@@ -1,6 +1,3 @@
-import type { Context } from 'hono'
-import type { App } from './http'
-
 export const LIMITS = {
   chatPerCampaign: 100,
   chatPerSite: 500,
@@ -16,6 +13,9 @@ export const LIMITS = {
   talkPicturesPerPerson: 15,
   avatarsPerPerson: 5,
   avatarsPerCampaign: 20,
+  // Passes to the voice relay, whose traffic is paid for.
+  voicePerCampaign: 300,
+  voicePerSite: 2000,
   // A month of these stays under the 5,000 free re-encodes.
   picturesPerSite: 140,
 }
@@ -23,17 +23,21 @@ export const LIMITS = {
 export const ALL_EMAIL = 'email:*',
   ALL_CHAT = '*',
   ALL_PICTURES = 'picture:*',
-  ALL_TALK_PICTURES = 'talk-picture:*'
+  ALL_TALK_PICTURES = 'talk-picture:*',
+  ALL_VOICE = 'voice:*'
 export interface Charge {
   scope: string
   max: number
   n?: number
 }
 
+/** A request's context, or anything else that has the bindings. */
+type Has = { env: Env }
+
 const today = () => new Date().toISOString().slice(0, 10)
 
 /** Adds n to today's total only if that stays within max. A refusal changes nothing. */
-async function take(c: Context<App>, { scope, max, n = 1 }: Charge): Promise<boolean> {
+async function take(c: Has, { scope, max, n = 1 }: Charge): Promise<boolean> {
   const row = await c.env.DB.prepare(
     `INSERT INTO chat_usage (scope, day, count) SELECT ?1, ?2, ?3 WHERE ?3 <= ?4
     ON CONFLICT (scope, day) DO UPDATE SET count = count + ?3 WHERE count + ?3 <= ?4 RETURNING count`,
@@ -42,7 +46,7 @@ async function take(c: Context<App>, { scope, max, n = 1 }: Charge): Promise<boo
     .first()
   return row !== null
 }
-export async function refund(c: Context<App>, charges: Pick<Charge, 'scope' | 'n'>[]) {
+export async function refund(c: Has, charges: Pick<Charge, 'scope' | 'n'>[]) {
   if (!charges.length) return
   await c.env.DB.batch(
     charges.map(({ scope, n = 1 }) =>
@@ -55,7 +59,7 @@ export async function refund(c: Context<App>, charges: Pick<Charge, 'scope' | 'n
   )
 }
 /** Takes every charge or none. Returns the scope that was full, or null. */
-export async function spend(c: Context<App>, charges: Charge[]): Promise<string | null> {
+export async function spend(c: Has, charges: Charge[]): Promise<string | null> {
   for (const [i, x] of charges.entries()) {
     if (await take(c, x)) continue
     await refund(c, charges.slice(0, i))

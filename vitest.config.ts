@@ -24,6 +24,8 @@ export default defineConfig(async () => ({
               bindings: {
                 TURNSTILE_SECRET: 'test-only',
                 PICTURE_SECRET: 'test-only-pictures',
+                TURN_KEY_ID: 'test-key',
+                TURN_KEY_TOKEN: 'test-token',
                 TURNSTILE_HOSTNAMES: 'good.test',
                 PUBLIC_URL: 'https://good.test/',
                 TEST_MIGRATIONS: await readD1Migrations('./migrations'),
