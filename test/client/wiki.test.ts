@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fromText } from '../../shared/richtext'
 import type { WikiEntry, WikiPage } from '../../shared/types'
 
+const realFetch = globalThis.fetch
 const request = vi.hoisted(() => vi.fn())
 vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()), api: request }))
 const upload = vi.hoisted(() => vi.fn())
@@ -169,11 +170,13 @@ describe('reading', () => {
     const w = await open()
     expect(w.get('.cover img').attributes()).toMatchObject({ src: `/i/${'p'.repeat(32)}`, alt: 'Castle', width: '800' })
     const stop = startPass('key')
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }))
     for (let i = 0; i < 2; i++) {
       await w.get('.cover img').trigger('error')
       await flushPromises()
     }
     stop()
+    vi.stubGlobal('fetch', realFetch)
     expect(w.find('.cover img').exists()).toBe(false)
   })
   it('begins with a drop capital only when there is a letter to draw', async () => {

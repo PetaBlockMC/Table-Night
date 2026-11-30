@@ -12,14 +12,21 @@ const fails = async (w: VueWrapper) => {
   await w.get('img').trigger('error')
   await flushPromises()
 }
+const answer = (status: number) =>
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status })),
+  )
 let stop = () => {}
 beforeEach(() => {
+  answer(404)
   request.mockReset()
   request.mockResolvedValue({ ok: true })
 })
 afterEach(() => {
   stop()
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 describe('the pass', () => {
@@ -95,6 +102,17 @@ describe('a picture', () => {
     await flushPromises()
     expect(w.find('img').exists()).toBe(true)
     expect(request).toHaveBeenCalledTimes(2)
+  })
+  it.each([429, 500, 200, 0])('only says gone for a 404, not %i', async (status) => {
+    stop = startPass('key')
+    answer(status || 404)
+    if (!status) vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('offline')))
+    const w = image()
+    await fails(w)
+    await fails(w)
+    expect(fetch).toHaveBeenCalledWith(`/i/${'p'.repeat(32)}`, { method: 'HEAD' })
+    expect(w.emitted('gone')).toBeUndefined()
+    expect(w.text()).toContain("Couldn't load this picture.")
   })
   it('starts again for another picture', async () => {
     stop = startPass('key')

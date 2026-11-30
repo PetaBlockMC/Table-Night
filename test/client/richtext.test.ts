@@ -16,6 +16,7 @@ import {
   type Doc,
 } from '../../shared/richtext'
 
+const realFetch = globalThis.fetch
 const PIC = 'p'.repeat(32),
   PAGE = '0b7f6c9e-1234-4abc-8def-0123456789ab'
 const t = (text: string, ...marks: object[]) => ({ type: 'text', text, ...(marks.length && { marks }) })
@@ -230,11 +231,13 @@ describe('RichDoc', () => {
     await w.get('button').trigger('click')
     expect(w.emitted('page')).toEqual([[PAGE]])
     const stop = startPass('key')
+    vi.stubGlobal('fetch', async () => new Response(null, { status: 404 }))
     for (let i = 0; i < 2; i++) {
       await w.get('figure img').trigger('error')
       await flushPromises()
     }
     stop()
+    vi.stubGlobal('fetch', realFetch)
     expect(w.find('img').exists()).toBe(false)
     expect(w.text()).toContain('Picture removed')
   })

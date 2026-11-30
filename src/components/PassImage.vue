@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { renewPass } from '../lib/pass'
 defineOptions({ inheritAttrs: false })
 const props = defineProps<{ id: string }>()
-/** It fails even with a fresh pass. */
+/** It isn't there, even with a fresh pass. */
 const emit = defineEmits<{ gone: [] }>()
 const tries = ref(0),
   stuck = ref(false)
@@ -22,8 +22,18 @@ async function renew() {
   stuck.value = !ok
   if (ok) tries.value++
 }
-// An <img> can't say why it failed. A fresh pass, and whether one came, tells.
-const failed = () => (renewed ? emit('gone') : void renew())
+// An <img> can't say why it failed, so first try a fresh pass, then ask. It may be a rate limit or a lost connection.
+async function failed() {
+  if (!renewed) return renew()
+  const id = props.id
+  const status = await fetch(`/i/${id}`, { method: 'HEAD' }).then(
+    (r) => r.status,
+    () => 0,
+  )
+  if (id !== props.id) return
+  if (status === 404) emit('gone')
+  else stuck.value = true
+}
 </script>
 <template>
   <span v-if="stuck" class="inline-flex flex-wrap items-center gap-2 text-sm italic"
