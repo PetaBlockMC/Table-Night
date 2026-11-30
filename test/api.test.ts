@@ -1,4 +1,5 @@
 import { env, SELF, applyD1Migrations } from 'cloudflare:test'
+import { ask } from '../worker/assistant'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 const call = async (method: string, path: string, token?: string, body?: unknown) => {
@@ -80,4 +81,17 @@ it('refuses create and join unless Turnstile passes', async () => {
   }
   expect((await call('GET', '/state', gm)).data.members).toHaveLength(1)
   expect((await call('POST', '/join', code, { name: 'Zed', turnstile: 'join' })).status).toBe(201)
+})
+it('chat needs a link, validates input and reads tool calls', async () => {
+  expect((await call('POST', '/chat', undefined, { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(401)
+  const gm = await create()
+  for (const messages of [[], [{ role: 'system', content: 'x' }], [{ role: 'user', content: 'x'.repeat(1001) }], [{ role: 'assistant', content: 'x' }]])
+    expect((await call('POST', '/chat', gm, { messages })).status).toBe(400)
+  for (const turnstile of [undefined, 'join'])
+    expect((await call('POST', '/chat', gm, { messages: [{ role: 'user', content: 'hi' }], turnstile })).status).toBe(403)
+  expect(await (env as any).DB.prepare('SELECT count(*) n FROM chat_usage').first('n')).toBe(0)
+  const state = (await call('GET', '/state', gm)).data
+  const reply = (finish_reason: string) => ({ run: async () => ({ choices: [{ finish_reason, message: { content: null, tool_calls: [{ function: { name: 'mark_dates', arguments: '{"dates":["2027-06-04"],"status":"yes"}' } }] } }] }) }) as any
+  expect((await ask(reply('tool_calls'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toEqual([{ name: 'mark_dates', args: { dates: ['2027-06-04'], status: 'yes' } }])
+  expect((await ask(reply('length'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toEqual([])
 })

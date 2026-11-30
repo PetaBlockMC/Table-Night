@@ -3,10 +3,11 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig(async () => ({
   plugins: [cloudflareTest({
+    remoteBindings: false,
     wrangler: { configPath: './wrangler.jsonc' },
     miniflare: {
       bindings: { TURNSTILE_SECRET: 'test-only', TURNSTILE_HOSTNAMES: 'good.test', TEST_MIGRATIONS: await readD1Migrations('./migrations') },
-      ratelimits: { CREATE_LIMIT: { namespace_id: "71001", simple: { limit: 1000, period: 60 } } },
+      ratelimits: { CHAT_LIMIT: { namespace_id: '71002', simple: { limit: 1000, period: 60 } }, CREATE_LIMIT: { namespace_id: "71001", simple: { limit: 1000, period: 60 } } },
     },
   })],
 }))

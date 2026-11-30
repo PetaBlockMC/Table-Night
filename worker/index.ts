@@ -2,7 +2,9 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { verifyTurnstile } from './turnstile'
-import { isDate } from '../shared/dates'
+import { ask } from './assistant'
+import { buildProposal, type ChatMessage, type ChatReply } from '../shared/assistant'
+import { addDays, isDate } from '../shared/dates'
 import { CADENCES, MAX_MEMBERS, type Campaign, type Marks, type Prefs, type State, type Status } from '../shared/types'
 
 interface MemberRow { id: string; campaign_id: string; name: string; is_dm: number }
@@ -132,7 +134,7 @@ app.use('*', async (c, next) => {
   await next()
 })
 
-app.get('/state', async (c) => {
+async function loadState(c: Context<App>): Promise<State> {
   const me = c.get('member'), k = await getCampaign(c, me.campaign_id)
   const [members, marks] = await c.env.DB.batch([
     c.env.DB.prepare('SELECT id, name, is_dm FROM members WHERE campaign_id = ? ORDER BY is_dm DESC, created_at, name').bind(k.id),
@@ -147,7 +149,49 @@ app.get('/state', async (c) => {
     campaign, availability, me: { id: me.id, name: me.name, isDm: !!me.is_dm },
     members: ((members?.results ?? []) as MemberRow[]).map((m) => ({ id: m.id, name: m.name, isDm: !!m.is_dm })),
   }
-  return c.json(state)
+  return state
+}
+app.get('/state', async (c) => c.json(await loadState(c)))
+
+const CHAT_PER_CAMPAIGN = 100, CHAT_PER_SITE = 500
+/** Counts a message against the daily caps. Holds totals only, never text or who sent it. */
+async function countChat(c: Context<App>, campaignId: string) {
+  const day = new Date().toISOString().slice(0, 10)
+  const bump = `INSERT INTO chat_usage (scope, day, count) VALUES (?, ?, 1) ON CONFLICT (scope, day) DO UPDATE SET count = count + 1 RETURNING count`
+  const total = async (scope: string) => (await c.env.DB.prepare(bump).bind(scope, day).first<number>('count')) ?? Infinity
+  if (await total(campaignId) > CHAT_PER_CAMPAIGN) fail(429, 'Your party has used all its Sage messages for today. Use the calendar as usual, or try again tomorrow.')
+  if (await total('*') > CHAT_PER_SITE) fail(429, 'The Sage is resting for today. Use the calendar as usual, or try again tomorrow.')
+  c.executionCtx.waitUntil(c.env.DB.prepare('DELETE FROM chat_usage WHERE day < ?').bind(day).run())
+}
+
+app.post('/chat', async (c) => {
+  const me = c.get('member')
+  const { success } = await c.env.CHAT_LIMIT.limit({ key: me.id })
+  if (!success) fail(429, 'Give the Sage a moment. Wait a minute and try again.')
+  const b = await body(c)
+  if (!Array.isArray(b.messages) || !b.messages.length || b.messages.length > 12) return fail(400, 'Type a message first.')
+  const messages = b.messages.map((m: unknown): ChatMessage => {
+    const { role, content } = (m ?? {}) as Partial<ChatMessage>
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim() || content.length > 2000) return fail(400, 'Messages must be 1 to 1,000 characters.')
+    if (role === 'user' && content.length > 1000) return fail(400, 'Messages must be 1 to 1,000 characters.')
+    return { role, content }
+  })
+  if (messages.at(-1)?.role !== 'user') fail(400, 'Type a message first.')
+  // Trust the visitor's local date only within a day of UTC.
+  const utc = new Date().toISOString().slice(0, 10)
+  const today = isDate(b.today) && b.today >= addDays(utc, -1) && b.today <= addDays(utc, 1) ? b.today : utc
+  await human(c, b.turnstile, 'chat')
+  const state = await loadState(c)
+  await countChat(c, state.campaign.id)
+  let answer: Awaited<ReturnType<typeof ask>>
+  try { answer = await ask(c.env.AI, state, messages, today) } catch (e) {
+    console.error(JSON.stringify({ message: 'chat failed', error: e instanceof Error ? e.name : 'unknown' }))
+    return c.json({ error: 'The Sage could not answer. Try again.' }, 502)
+  }
+  const { proposal, problems } = buildProposal(answer.calls, { year: state.campaign.year, marks: state.availability[state.me.id] ?? {}, today, isDm: state.me.isDm })
+  const note = problems.length ? `I left out: ${problems.join('; ')}.` : ''
+  const reply = [answer.text || (proposal ? 'Here is what I would change.' : ''), note].filter(Boolean).join('\n') || "I didn't catch that. Could you say it another way?"
+  return c.json({ reply, proposal } satisfies ChatReply)
 })
 
 app.put('/availability', async (c) => {

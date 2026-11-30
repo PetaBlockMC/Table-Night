@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { buildProposal } from '../shared/assistant'
 import { copyWeek, matchPattern, plan } from '../shared/patterns'
 import { bestNights, planSchedule, rateNight } from '../shared/planner'
 import { addMonths, isDate } from '../shared/dates'
@@ -62,3 +63,29 @@ describe('planner', () => {
   })
 })
 it('dates', () => { expect(addMonths('2027-01-31', 1)).toBe('2027-02-28'); expect(isDate('2027-02-30')).toBe(false) })
+describe('assistant proposals', () => {
+  const o = { year: 2027, marks: { '2027-07-02': 'yes' } as const, today: '2027-01-01', isDm: false }
+  it('applies calls in order, so exceptions win', () => {
+    const { proposal } = buildProposal([
+      { name: 'mark_pattern', args: { mode: 'weekday', weekdays: [5], status: 'yes' } },
+      { name: 'mark_pattern', args: { mode: 'weekday', weekdays: [5], months: [7], status: 'no' } }], o)
+    expect(proposal!.changes['2027-07-02']).toBe('no'); expect(proposal!.changes['2027-08-06']).toBe('yes')
+    expect(Object.keys(proposal!.changes)).toHaveLength(53)
+  })
+  it('drops malformed calls and DM settings from players', () => {
+    for (const c of [{ name: 'mark_dates', args: { dates: ['2026-01-01'], status: 'yes' } }, { name: 'mark_dates', args: { dates: ['2027-01-05'], status: 'toString' } },
+      { name: 'mark_pattern', args: { mode: 'weekday', weekdays: ['Fri'], status: 'no' } }, { name: 'copy_week', args: { source: '2027-01-01', every: 0 } },
+      { name: 'change_settings', args: { cadence: 'weekly' } }, { name: 'drop_tables', args: {} }]) {
+      const r = buildProposal([c], o)
+      expect(r.proposal).toBeNull(); expect(r.problems).toHaveLength(1)
+    }
+  })
+  it('marks every other week', () => {
+    const { proposal } = buildProposal([{ name: 'mark_interval', args: { start: '2027-01-08', every: 2, to: '2027-02-10', status: 'yes' } }], o)
+    expect(Object.keys(proposal!.changes)).toEqual(['2027-01-08', '2027-01-22', '2027-02-05'])
+  })
+  it('lets the DM change settings', () => {
+    expect(buildProposal([{ name: 'change_settings', args: { cadence: 'monthly', min_players: 3, start_flex: 9 } }], { ...o, isDm: true }))
+      .toMatchObject({ proposal: { settings: { prefs: { cadence: 'monthly', minPlayers: 3 } } }, problems: ['how far the start can move'] })
+  })
+})

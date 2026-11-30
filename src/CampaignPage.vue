@@ -4,11 +4,13 @@ import YearMap, { type Cell } from './YearMap.vue'
 import PatternPanel from './PatternPanel.vue'
 import PartyPanel from './PartyPanel.vue'
 import NightRow from './NightRow.vue'
+import ChatTab from './ChatTab.vue'
 import CopyLink from './CopyLink.vue'
 import { ApiError, api, linkFor, message } from './lib/api'
 import { MONTHS, monthDates, pretty, todayLocal } from '../shared/dates'
 import { bestNights, planSchedule, rateNight } from '../shared/planner'
 import { plan, type Change } from '../shared/patterns'
+import type { Proposal } from '../shared/assistant'
 import { CADENCES, type State, type Status } from '../shared/types'
 
 const props = defineProps<{ token: string }>()
@@ -95,6 +97,22 @@ const partyCell = (d: string): Cell => {
   return { cls: n.everyone ? 'full' : n.playable ? 'most' : '', glyph: coming ? String(coming) : '', chosen: chosen.value.has(d),
     label: `${coming} of ${state.value!.members.length} can play${chosen.value.has(d) ? ', suggested session' : ''}` }
 }
+// The chat never saves anything itself; this runs only when the person presses Apply.
+async function applyProposal(p: Proposal) {
+  const s = state.value
+  if (!s) return
+  const { prefs, ...rest } = p.settings
+  if (Object.keys(p.settings).length) {
+    await api('PATCH', '/dm/campaign', props.token, { ...rest, ...(prefs && { prefs: { ...s.campaign.prefs, ...prefs } }) })
+    await load()
+  }
+  if (Object.keys(p.changes).length) {
+    apply(p.changes)
+    await flush()
+    if (save.value === 'failed') throw new Error(saveError.value)
+  }
+}
+const prefsKey = computed(() => JSON.stringify([state.value?.campaign.name, state.value?.campaign.prefs]))
 const rekey = (t: string) => { location.replace(`#/me/${t}`) }
 const url = computed(() => linkFor('me', props.token))
 </script>
@@ -146,6 +164,7 @@ const url = computed(() => linkFor('me', props.token))
       <YearMap :year="state.campaign.year" :today="today" :cell="partyCell" @pick="picked = $event" />
     </template>
 
-    <PartyPanel v-else :state="state" :token="token" :counts="counts" @refresh="load" @rekey="rekey" />
+    <PartyPanel v-else :key="prefsKey" :state="state" :token="token" :counts="counts" @refresh="load" @rekey="rekey" />
+    <ChatTab :token="token" :is-dm="state.me.isDm" :today="today" :before-send="flush" :apply="applyProposal" />
   </div>
 </template>

@@ -21,7 +21,10 @@
 			"database_id": "9fd9edf7-dc32-4658-8c9b-1cdaee5150ce"
 		}
 	],
+	// Chat assistant. Runs on Cloudflare even in local development.
+	"ai": { "binding": "AI", "remote": true },
 	"ratelimits": [
+		{ "name": "CHAT_LIMIT", "namespace_id": "71002", "simple": { "limit": 8, "period": 60 } },
 		{
 			"name": "CREATE_LIMIT",
 			"namespace_id": "71001",
