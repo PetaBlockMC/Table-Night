@@ -86,7 +86,7 @@ it('refuses create and join unless Turnstile passes', async () => {
 it('chat needs a link, validates input and reads tool calls', async () => {
   expect((await call('POST', '/chat', undefined, { messages: [{ role: 'user', content: 'hi' }] })).status).toBe(401)
   const gm = await create()
-  for (const messages of [[], [{ role: 'system', content: 'x' }], [{ role: 'user', content: 'x'.repeat(1001) }], [{ role: 'assistant', content: 'x' }]])
+  for (const messages of [[], [{ role: 'system', content: 'x' }], [{ role: 'user', content: 'x'.repeat(6001) }], [{ role: 'assistant', content: 'x' }]])
     expect((await call('POST', '/chat', gm, { messages })).status).toBe(400)
   for (const turnstile of [undefined, 'join'])
     expect((await call('POST', '/chat', gm, { messages: [{ role: 'user', content: 'hi' }], turnstile })).status).toBe(403)
@@ -143,13 +143,34 @@ it('email signup needs a link, Turnstile and confirmation, and can be left', asy
   expect(JSON.stringify(g)).not.toContain('x.test')
   expect((await call('PUT', '/dm/games/2027-02-05', gm, { notify: true })).data).toEqual({ sent: 1, failed: 0 })
   expect((await call('DELETE', '/dm/games/2027-02-05?notify=1', gm)).data.sent).toBe(1)
+  // the emailed link is personal, lets them answer, and names the game and campaign
+  expect(sent[1]!.text).toContain('Strahd\n')
+  expect(sent[1]!.text).toMatch(/following game is likely around .*Please update your availability/)
+  const mailed = sent[1]!.text.match(/#\/me\/([\w-]{32})/)![1]!
+  expect(mailed).not.toBe(p)
+  expect((await call('GET', '/state', mailed)).data).toMatchObject({ viaEmail: true, me: { name: 'Pip' } })
+  expect((await call('GET', '/state', p)).data.viaEmail).toBeUndefined()
+  expect((await call('PUT', '/availability', mailed, { changes: { '2027-03-05': 'yes' } })).status).toBe(200)
+  // the DM's own emailed link has no DM powers
+  await join(gm, 'dee@x.test')
+  await call('POST', '/confirm', undefined, { key: sent.at(-1)!.text.match(/confirm\/([\w-]{32})/)![1] })
+  const at = sent.length
+  await call('POST', '/dm/posts', gm, { title: 'Both', body: 'x', notify: true })
+  const dmMail = sent.slice(at).find((m) => m.to === 'dee@x.test')!.text.match(/#\/me\/([\w-]{32})/)![1]!
+  expect((await call('POST', '/dm/posts', dmMail, { title: 'x', body: 'x' })).status).toBe(403)
+  expect((await call('GET', '/state', dmMail)).data.campaign.joinCode).toBeUndefined()
+  // reissuing and expiry both shut emailed links
+  await (env as any).DB.prepare("UPDATE email_links SET expires = datetime('now', '-1 day') WHERE member_id = (SELECT member_id FROM subscribers WHERE email = 'dee@x.test')").run()
+  expect((await call('GET', '/state', dmMail)).status).toBe(401)
+  const fresh = (await call('POST', `/dm/members/${(await call('GET', '/state', p)).data.me.id}/link`, gm)).data.token
+  expect((await call('GET', '/state', mailed)).status).toBe(401)
   const leave = sent[1]!.leaveKey
   expect((await SELF.fetch(`http://x/api/unsubscribe?key=${leave}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status).toBe(200)
-  expect((await call('POST', '/dm/posts', gm, { title: 'Late', body: 'x', notify: true })).data.sent).toBe(0)
+  expect((await call('POST', '/dm/posts', gm, { title: 'Late', body: 'x', notify: true })).data.sent).toBe(1)
   // removing a player removes their address
-  await join(p, 'pip@x.test')
-  await call('DELETE', `/dm/members/${(await call('GET', '/state', p)).data.me.id}`, gm)
-  expect(await (env as any).DB.prepare("SELECT count(*) n FROM subscribers").first('n')).toBe(0)
+  await join(fresh, 'pip@x.test')
+  await call('DELETE', `/dm/members/${(await call('GET', '/state', fresh)).data.me.id}`, gm)
+  expect(await (env as any).DB.prepare("SELECT count(*) n FROM subscribers WHERE email = 'pip@x.test'").first('n')).toBe(0)
 })
 it('does not use up tries when a send fails', async () => {
   const send = vi.spyOn(mailer, 'send').mockRejectedValue(new Error('down'))
@@ -164,6 +185,17 @@ it('limits signups per person', async () => {
   const gm = await create(), out: number[] = []
   for (let i = 0; i < 4; i++) out.push((await call('POST', '/subscribe', gm, { email: `a${i}@x.test`, turnstile: 'subscribe' })).status)
   expect(out).toEqual([201, 201, 201, 429])
+})
+it('asks again when the model only pretends to propose', async () => {
+  const gm = await create(), state = (await call('GET', '/state', gm)).data, seen: any[] = []
+  const ai = { run: async (_m: string, o: any) => {
+    seen.push(o.messages)
+    return { choices: [{ finish_reason: 'stop', message: seen.length === 1 ? { content: 'Sure. [Proposed: x]' } : { content: '', tool_calls: [{ function: { name: 'propose', arguments: '{"actions":[{"action":"edit_info","mode":"append","text":"Hi"}]}' } }] } }] }
+  } } as any
+  const r = await ask(ai, state, [{ role: 'user', content: 'a' }, { role: 'assistant', content: 'b', calls: [{ name: 'edit_info', args: { mode: 'append', text: 'q' } }], outcome: 'dismissed' }, { role: 'user', content: 'c' }], '2027-01-01')
+  expect(r.calls).toMatchObject([{ name: 'edit_info' }])
+  expect(seen).toHaveLength(2)
+  expect(seen[0].map((m: any) => m.role)).toEqual(['system', 'user', 'assistant', 'tool', 'user'])
 })
 it('escapes emails and links only to our site', () => {
   const r = render({ to: 'a@x.test', subject: 's', text: '<b>hi</b> https://evil.test/#/me/x https://good.test/#/confirm/abc' }, 'https://good.test')

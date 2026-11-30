@@ -2,13 +2,14 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { mailer, type Mail } from './mail'
+import { followingGame } from '../shared/planner'
 import { verifyTurnstile } from './turnstile'
 import { ask } from './assistant'
-import { buildProposal, type ChatMessage, type ChatReply } from '../shared/assistant'
+import { buildProposal, MAX_MESSAGE, type ChatMessage, type ChatReply, type ToolCall } from '../shared/assistant'
 import { addDays, isDate, pretty } from '../shared/dates'
 import { CADENCES, MAX_MEMBERS, type Campaign, type Game, type Marks, type Post, type Prefs, type State, type Status } from '../shared/types'
 
-interface MemberRow { id: string; campaign_id: string; name: string; is_dm: number }
+interface MemberRow { id: string; campaign_id: string; name: string; is_dm: number; via_email?: number }
 interface CampaignRow { id: string; name: string; year: number; join_code: string; open_join: number; prefs: string; info: string }
 type App = { Bindings: Env; Variables: { member: MemberRow } }
 
@@ -88,7 +89,7 @@ async function addMember(c: Context<App>, campaignId: string, name: string, code
 
 const app = new Hono<App>().basePath('/api')
 
-app.use('*', bodyLimit({ maxSize: 64 * 1024 }))
+app.use('*', bodyLimit({ maxSize: 96 * 1024 }))
 app.use('*', async (c, next) => {
   await next()
   c.header('Cache-Control', 'no-store')
@@ -150,7 +151,11 @@ app.post('/unsubscribe', async (c) => {
 // Everything below needs a private link.
 app.use('*', async (c, next) => {
   const t = bearer(c)
-  const m = t ? await c.env.DB.prepare('SELECT id, campaign_id, name, is_dm FROM members WHERE token_hash = ?').bind(await hash(t)).first<MemberRow>() : null
+  const m = t ? await c.env.DB.prepare(
+    // An emailed link acts as the player, never as the DM: emails get forwarded.
+    `SELECT id, campaign_id, name, is_dm, 0 AS via_email FROM members WHERE token_hash = ?1
+     UNION ALL SELECT m.id, m.campaign_id, m.name, 0, 1 FROM email_links e JOIN members m ON m.id = e.member_id
+     WHERE e.token_hash = ?1 AND e.expires > datetime('now') LIMIT 1`).bind(await hash(t)).first<MemberRow>() : null
   if (!m) return fail(401, 'This private link is not valid. Ask your DM for a new one.')
   c.set('member', m)
   await next()
@@ -176,6 +181,7 @@ async function loadState(c: Context<App>): Promise<State> {
     games: (games?.results ?? []) as Game[], posts: (posts?.results ?? []) as Post[],
     // Masked so a DM who reissues a player's link can't read their address.
     subscription: mine ? { email: mine.email.replace(/^(.).*@/, '$1***@'), active: !!mine.active } : null,
+    ...(me.via_email && { viaEmail: true }),
     ...(me.is_dm && { subscribers: (subs?.results[0] as { n: number } | undefined)?.n ?? 0 }),
     campaign, availability, me: { id: me.id, name: me.name, isDm: !!me.is_dm },
     members: ((members?.results ?? []) as MemberRow[]).map((m) => ({ id: m.id, name: m.name, isDm: !!m.is_dm })),
@@ -230,13 +236,26 @@ app.delete('/subscribe', async (c) => {
 const mailError = (e: unknown) => e instanceof Error && 'code' in e ? String(e.code) : 'unknown'
 
 /** Emails each confirmed subscriber separately, so nobody sees another address. */
-async function notify(c: Context<App>, subject: string, message: string): Promise<{ sent: number; failed: number; note?: string }> {
+async function notify(c: Context<App>, campaign: string, subject: string, message: string): Promise<{ sent: number; failed: number; note?: string }> {
   const id = c.get('member').campaign_id
-  const { results } = await c.env.DB.prepare('SELECT email, leave_key FROM subscribers WHERE campaign_id = ? AND active = 1').bind(id).all<{ email: string; leave_key: string }>()
+  const { results } = await c.env.DB.prepare('SELECT member_id, email, leave_key FROM subscribers WHERE campaign_id = ? AND active = 1').bind(id).all<{ member_id: string; email: string; leave_key: string }>()
   if (!results.length) return { sent: 0, failed: 0 }
   if (!await within(c, `news:${id}`, NEWS_PER_CAMPAIGN) || !await within(c, 'email:*', EMAILS_PER_SITE, results.length))
     return { sent: 0, failed: results.length, note: "Saved, but not emailed: today's email limit has been reached." }
-  const done = await Promise.allSettled(results.map((r) => mailer.send(c.env, { to: r.email, leaveKey: r.leave_key, subject, text: message } satisfies Mail)))
+  // State is read after the change being announced. The date is UTC, which is close enough for "which game is next".
+  const state = await loadState(c), today = new Date().toISOString().slice(0, 10), next = followingGame(state, today)
+  const done = await Promise.allSettled(results.map(async (r) => {
+    const token = newToken()
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM email_links WHERE expires <= datetime('now')"),
+      c.env.DB.prepare("INSERT INTO email_links (token_hash, member_id, expires) VALUES (?, ?, datetime('now', '+60 days'))").bind(await hash(token), r.member_id),
+    ])
+    const answered = next && state.availability[r.member_id]?.[next.date]
+    const ask = !next ? 'Please keep your availability up to date:'
+      : `The following game is ${next.confirmed ? '' : 'likely around '}${pretty(next.date)}. ${answered ? `You answered ${answered} for that night. Please check the nights around it are still right:` : 'Please update your availability for it:'}`
+    await mailer.send(c.env, { to: r.email, leaveKey: r.leave_key, subject, text:
+      `${campaign}\n\n${message}\n\n${ask}\n${c.env.PUBLIC_URL}/#/me/${token}\n\nThis link is yours alone and works for 60 days. Anyone you forward it to can change your answers.` } satisfies Mail)
+  }))
   const bad = done.filter((d) => d.status === 'rejected')
   if (bad.length) console.error(JSON.stringify({ message: 'news email failed', errors: bad.map((d) => mailError(d.reason)) }))
   return { sent: done.length - bad.length, failed: bad.length }
@@ -259,10 +278,15 @@ app.post('/chat', async (c) => {
   const b = await body(c)
   if (!Array.isArray(b.messages) || !b.messages.length || b.messages.length > 12) return fail(400, 'Type a message first.')
   const messages = b.messages.map((m: unknown): ChatMessage => {
-    const { role, content } = (m ?? {}) as Partial<ChatMessage>
-    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || !content.trim() || content.length > 4000) return fail(400, 'Messages must be 1 to 1,000 characters.')
-    if (role === 'user' && content.length > 1000) return fail(400, 'Messages must be 1 to 1,000 characters.')
-    return { role, content }
+    const { role, content, calls, outcome } = (m ?? {}) as Partial<ChatMessage>
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string' || content.length > MAX_MESSAGE || (!content.trim() && role === 'user'))
+      return fail(400, `Messages must be 1 to ${MAX_MESSAGE.toLocaleString('en')} characters.`)
+    if (role === 'user' || calls === undefined) return { role, content }
+    if (!Array.isArray(calls) || calls.length > 20) return fail(400, 'That chat could not be read. Reload and try again.')
+    return { role, content, outcome: outcome === 'applied' ? 'applied' : 'dismissed', calls: calls.map((x: unknown): ToolCall => {
+      const t = (x ?? {}) as Partial<ToolCall>
+      return typeof t.name === 'string' && t.name.length < 40 && t.args && typeof t.args === 'object' ? { name: t.name, args: t.args } : fail(400, 'That chat could not be read. Reload and try again.')
+    }) }
   })
   if (messages.at(-1)?.role !== 'user') fail(400, 'Type a message first.')
   // Trust the visitor's local date only within a day of UTC.
@@ -279,7 +303,7 @@ app.post('/chat', async (c) => {
   const { proposal, problems } = buildProposal(answer.calls, { year: state.campaign.year, marks: state.availability[state.me.id] ?? {}, today, isDm: state.me.isDm, info: state.campaign.info, games: state.games })
   const note = problems.length ? `I left out: ${problems.join('; ')}.` : ''
   const reply = [answer.text || (proposal ? 'Here is what I would change.' : ''), note].filter(Boolean).join('\n') || "I didn't catch that. Could you say it another way?"
-  return c.json({ reply, proposal } satisfies ChatReply)
+  return c.json({ reply, proposal, calls: proposal ? answer.calls : [] } satisfies ChatReply)
 })
 
 app.put('/availability', async (c) => {
@@ -321,7 +345,6 @@ dm.patch('/campaign', async (c) => {
   if (!r.meta.changes) fail(409, 'The game info changed since this was written. Nothing was saved; ask again.')
   return c.json({ ok: true })
 })
-const SEE_PAGE = 'Open your private Table Night link to see the game page.'
 dm.put('/games/:date', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id), b = await body(c), date = c.req.param('date')
   if (!isDate(date) || !date.startsWith(String(k.year))) return fail(400, `Games must be in ${k.year}.`)
@@ -332,13 +355,13 @@ dm.put('/games/:date', async (c) => {
     ON CONFLICT (campaign_id, date) DO UPDATE SET time = ?4, place = ?5, note = ?6`).bind(crypto.randomUUID(), k.id, date, time, place, note).run()
   if (!r.meta.changes) fail(409, 'That is too many games.')
   const what = [`Game night: ${pretty(date)}, ${k.year}${time ? ` at ${time}` : ''}`, place && `Where: ${place}`, note].filter(Boolean).join('\n')
-  return c.json(b.notify === true ? await notify(c, `${k.name}: game on ${pretty(date)}`, `${what}\n\n${SEE_PAGE}`) : {})
+  return c.json(b.notify === true ? await notify(c, k.name, `${k.name}: game on ${pretty(date)}`, `${what}`) : {})
 })
 dm.delete('/games/:date', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id), date = c.req.param('date')
   const r = await c.env.DB.prepare('DELETE FROM games WHERE campaign_id = ? AND date = ?').bind(k.id, date).run()
   if (!r.meta.changes) fail(404, 'That game was already removed.')
-  return c.json(c.req.query('notify') === '1' ? await notify(c, `${k.name}: game on ${pretty(date)} is off`, `The game on ${pretty(date)}, ${k.year} has been cancelled.\n\n${SEE_PAGE}`) : {})
+  return c.json(c.req.query('notify') === '1' ? await notify(c, k.name, `${k.name}: game on ${pretty(date)} is off`, `The game on ${pretty(date)}, ${k.year} has been cancelled.`) : {})
 })
 dm.post('/posts', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id), b = await body(c)
@@ -347,7 +370,7 @@ dm.post('/posts', async (c) => {
   const r = await c.env.DB.prepare('INSERT INTO posts (id, campaign_id, title, body) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT count(*) FROM posts WHERE campaign_id = ?2) < 500')
     .bind(crypto.randomUUID(), k.id, title, message).run()
   if (!r.meta.changes) fail(409, 'That is too many updates. Delete some old ones first.')
-  return c.json(b.notify === true ? await notify(c, `${k.name}: ${title}`, `${title}\n\n${message}\n\n${SEE_PAGE}`) : {}, 201)
+  return c.json(b.notify === true ? await notify(c, k.name, `${k.name}: ${title}`, `${title}\n\n${message}`) : {}, 201)
 })
 dm.put('/posts/:id', async (c) => {
   const b = await body(c), title = text(b.title, 'The title', 100), message = prose(b.body, 'The update', 5000)
@@ -374,6 +397,8 @@ dm.post('/members/:id/link', async (c) => {
   const r = await c.env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ? AND campaign_id = ?')
     .bind(await hash(token), c.req.param('id'), c.get('member').campaign_id).run()
   if (!r.meta.changes) fail(404, 'That player is no longer in the party.')
+  // A new link shuts out every old one, including those in emails.
+  await c.env.DB.prepare('DELETE FROM email_links WHERE member_id = ?').bind(c.req.param('id')).run()
   return c.json({ token })
 })
 dm.delete('/members/:id', async (c) => {

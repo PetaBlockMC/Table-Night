@@ -2,16 +2,16 @@
 import { nextTick, ref } from 'vue'
 import TurnstileBox from './TurnstileBox.vue'
 import { api, message } from './lib/api'
-import type { ChatMessage, ChatReply, Proposal } from '../shared/assistant'
+import { MAX_MESSAGE, type ChatMessage, type ChatReply, type Proposal, type ToolCall } from '../shared/assistant'
 const props = defineProps<{ token: string; isDm: boolean; today: string; beforeSend: () => Promise<void>; subscribers: number; apply: (p: Proposal, notify: boolean) => Promise<string> }>()
-interface Entry { role: 'user' | 'assistant'; text: string; proposal?: Proposal; outcome?: 'applied' | 'dismissed'; notify?: boolean; notice?: string; draft?: string }
+interface Entry { role: 'user' | 'assistant'; text: string; proposal?: Proposal; outcome?: 'applied' | 'dismissed'; notify?: boolean; notice?: string; calls?: ToolCall[] }
 // Kept only in this page's memory: closing the tab forgets it.
 const log = ref<Entry[]>([]), open = ref(false), draft = ref(''), busy = ref(false), applying = ref(false), error = ref('')
 // Each message spends one single-use Turnstile token.
 const check = ref(''), widget = ref<InstanceType<typeof TurnstileBox>>()
 const scroller = ref<HTMLElement>(), input = ref<HTMLTextAreaElement>(), tab = ref<HTMLButtonElement>()
 const IDEAS = props.isDm
-  ? ['Play every other Saturday, starting around mid January', 'Write an update: session one is coming, bring level 3 characters', "I'm free the first and third Friday of each month"]
+  ? ['Play every other Saturday, starting around mid January', 'Write some game info for a haunted lighthouse campaign', "I'm free the first and third Friday of each month"]
   : ["I'm free every Friday except in July", 'Last Saturday of each month is a maybe', 'When can everyone play next?']
 async function bottom() { await nextTick(); scroller.value?.scrollTo({ top: scroller.value.scrollHeight }) }
 async function toggle(to: boolean) {
@@ -20,7 +20,19 @@ async function toggle(to: boolean) {
   await nextTick()
   if (to) { input.value?.focus(); void bottom() } else tab.value?.focus()
 }
-const forModel = (e: Entry): ChatMessage => ({ role: e.role, content: (e.text + (e.proposal ? `\n[Proposed: ${e.proposal.lines.join('; ')}. ${e.outcome === 'applied' ? 'The user applied it.' : 'Not applied.'}${e.draft ?? ''}]` : '')).slice(0, 4000) })
+const forModel = (e: Entry): ChatMessage => ({ role: e.role, content: e.text.slice(0, MAX_MESSAGE), ...(e.calls?.length && { calls: e.calls, outcome: e.outcome ?? 'dismissed' }) })
+/** The latest messages that fit, so long drafts can't make the chat too big to send. */
+function recent(): ChatMessage[] {
+  const out: ChatMessage[] = []
+  let size = 0
+  for (const e of log.value.slice(-11).reverse()) {
+    const m = forModel(e)
+    size += new TextEncoder().encode(JSON.stringify(m)).length
+    if (out.length && size > 60_000) break
+    out.unshift(m)
+  }
+  return out
+}
 async function send(text = draft.value) {
   const t = text.trim()
   if (!t || !check.value || busy.value || applying.value) return
@@ -30,8 +42,8 @@ async function send(text = draft.value) {
   log.value.push({ role: 'user', text: t }); draft.value = ''; error.value = ''; busy.value = true; void bottom()
   try {
     await props.beforeSend()
-    const r = await api<ChatReply>('POST', '/chat', props.token, { messages: log.value.slice(-11).map(forModel), today: props.today, turnstile })
-    log.value.push({ role: 'assistant', text: r.reply, ...(r.proposal && { proposal: r.proposal, draft: r.proposal.post || r.proposal.info ? ` Draft: ${JSON.stringify({ update: r.proposal.post, info: r.proposal.info?.text }).slice(0, 2500)}` : '' }) })
+    const r = await api<ChatReply>('POST', '/chat', props.token, { messages: recent(), today: props.today, turnstile })
+    log.value.push({ role: 'assistant', text: r.reply, ...(r.proposal && { proposal: r.proposal, calls: r.calls }) })
   } catch (e) { error.value = message(e); log.value.pop(); draft.value = t } finally { busy.value = false; widget.value?.reset(); await bottom(); input.value?.focus() }
 }
 async function accept(e: Entry) {
@@ -65,7 +77,7 @@ async function accept(e: Entry) {
         <p v-if="error" role="alert" class="font-bold text-error">{{ error }}</p>
       </div>
       <form class="border-t border-base-300 p-3" @submit.prevent="send()">
-        <div class="join w-full"><textarea ref="input" v-model="draft" rows="2" maxlength="1000" aria-label="Message the Sage" class="textarea join-item min-h-0 min-w-0 flex-1 resize-none" @keydown.enter.exact="(e) => { if (!e.isComposing) { e.preventDefault(); send() } }" /><button class="btn btn-primary join-item h-auto" :disabled="!check || busy || applying || !draft.trim()">Send</button></div>
+        <div class="join w-full"><textarea ref="input" v-model="draft" rows="2" :maxlength="MAX_MESSAGE" aria-label="Message the Sage" class="textarea join-item min-h-0 min-w-0 flex-1 resize-none" @keydown.enter.exact="(e) => { if (!e.isComposing) { e.preventDefault(); send() } }" /><button class="btn btn-primary join-item h-auto" :disabled="!check || busy || applying || !draft.trim()">Send</button></div>
         <TurnstileBox ref="widget" v-model="check" action="chat" quiet class="mt-1" />
         <p class="mt-1 text-sm"><span v-if="!check && !busy" role="status">Checking you're not a mimic… </span>Answered by AI on Cloudflare, using your message and the party's names and answers.</p>
       </form>

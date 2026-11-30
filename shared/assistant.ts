@@ -2,7 +2,12 @@ import { CADENCES, MAX_MEMBERS, type Cadence, type Game, type Marks, type Prefs,
 import { MONTHS, WEEKDAYS_LONG, addDays, isDate, pretty, yearDates } from './dates'
 import { copyWeek, matchPattern, plan, type Change } from './patterns'
 
-export interface ChatMessage { role: 'user' | 'assistant'; content: string }
+export interface ChatMessage {
+  role: 'user' | 'assistant'; content: string
+  /** What the assistant proposed in this turn, and what the person did with it. */
+  calls?: ToolCall[]; outcome?: 'applied' | 'dismissed'
+}
+export const MAX_MESSAGE = 6000
 export interface SettingsPatch { name?: string; openJoin?: boolean; prefs?: Partial<Prefs> }
 export interface GameChange { date: string; remove: boolean; time: string; place: string; note: string }
 export interface Proposal {
@@ -12,7 +17,7 @@ export interface Proposal {
   /** base is the text this was written against, so a newer edit is never overwritten. */
   info: { text: string; base: string } | null
 }
-export interface ChatReply { reply: string; proposal: Proposal | null }
+export interface ChatReply { reply: string; proposal: Proposal | null; calls: ToolCall[] }
 export interface ToolCall { name: string; args: Record<string, unknown> }
 
 const STATUS = { yes: 'Yes', maybe: 'Maybe', no: 'No', clear: 'Blank' } as const

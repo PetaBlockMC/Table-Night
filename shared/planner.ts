@@ -43,6 +43,19 @@ const DAYS = { weekly: 7, biweekly: 14, triweekly: 21, fourweekly: 28, monthly: 
 const idealDate = (p: Prefs, k: number) =>
   p.cadence === 'monthly' ? addMonths(p.startDate, k) : addDays(p.startDate, k * DAYS[p.cadence])
 
+/** The session after the next confirmed game: the one people should now be answering for. */
+export function followingGame(s: State, from: string): { date: string; confirmed: boolean } | null {
+  const upcoming = s.games.filter((g) => g.date >= from)
+  const next = upcoming[0]?.date
+  if (upcoming[1]) return { date: upcoming[1].date, confirmed: true }
+  const apart = Math.ceil(DAYS[s.campaign.prefs.cadence] / 2)
+  for (const x of planSchedule(s, from)) {
+    const date = x.night?.date ?? x.ideal
+    if (date >= from && (!next || diffDays(date, next) >= apart)) return { date, confirmed: false }
+  }
+  return null
+}
+
 /** Walks a fixed rhythm from the start date, choosing the best playable night near each beat. */
 export function planSchedule(s: State, from: string): Slot[] {
   const p = s.campaign.prefs, gap = DAYS[p.cadence], year = String(s.campaign.year)

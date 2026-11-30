@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { buildProposal } from '../shared/assistant'
 import { copyWeek, matchPattern, plan } from '../shared/patterns'
-import { bestNights, planSchedule, rateNight } from '../shared/planner'
+import { bestNights, followingGame, planSchedule, rateNight } from '../shared/planner'
 import { addMonths, isDate } from '../shared/dates'
 import type { State } from '../shared/types'
 
@@ -57,6 +57,15 @@ describe('planner', () => {
     const s = state(); all(s, '2027-01-09'); all(s, '2027-01-22'); all(s, '2027-02-19')
     expect(planSchedule(s, '2027-01-01').slice(0, 4).map((x) => x.night?.date)).toEqual(['2027-01-09', '2027-01-22', undefined, '2027-02-19'])
     expect(planSchedule(s, '2027-01-20')[0]!.night?.date).toBe('2027-01-22')
+  })
+  it('finds the game after the next confirmed one', () => {
+    const s = state()
+    expect(followingGame(s, '2027-01-01')).toEqual({ date: '2027-01-08', confirmed: false })
+    s.games = [{ id: '1', date: '2027-01-09', time: '', place: '', note: '' }]
+    expect(followingGame(s, '2027-01-01')).toEqual({ date: '2027-01-22', confirmed: false })
+    s.games.push({ id: '2', date: '2027-01-30', time: '', place: '', note: '' })
+    expect(followingGame(s, '2027-01-01')).toEqual({ date: '2027-01-30', confirmed: true })
+    expect(followingGame(s, '2027-12-31')).toBeNull()
   })
   it('honours start flexibility', () => {
     const s = state({ startFlex: 0 }); all(s, '2027-01-09')

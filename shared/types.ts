@@ -23,6 +23,8 @@ export interface Post { id: string; title: string; body: string; createdAt: stri
 export interface State {
   games: Game[]
   posts: Post[]
+  /** Opened from an emailed link, which expires and never carries DM powers. */
+  viaEmail?: boolean
   /** Your own signup, with the address masked. */
   subscription: { email: string; active: boolean } | null
   /** Confirmed subscribers. Only sent to the DM, and never the addresses. */

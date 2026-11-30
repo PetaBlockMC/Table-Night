@@ -61,7 +61,7 @@ async function load() {
     const mine = s.availability[s.me.id] ??= {}
     for (const [d, st] of Object.entries(pending)) { if (st) mine[d] = st; else delete mine[d] }
     if (edits !== before && state.value) s.availability[s.me.id] = state.value.availability[s.me.id] ?? {}
-    if (!state.value && !Object.keys(mine).length) showLink.value = true // first visit: save the key
+    if (!state.value && !s.viaEmail && !Object.keys(mine).length) showLink.value = true // first visit: save the key
     state.value = s; error.value = ''; document.title = `${s.campaign.name} · Table Night`
   } catch (e) { if (!state.value || (e instanceof ApiError && e.status === 401)) error.value = message(e) }
 }
@@ -146,9 +146,11 @@ const url = computed(() => linkFor('me', props.token))
         <form v-if="rename !== null" class="flex flex-wrap gap-2" @submit.prevent="saveName"><input v-model="rename" required maxlength="60" aria-label="Game name" class="input input-lg w-full max-w-md font-display text-3xl sm:w-96" @keydown.esc="rename = null"><button class="btn btn-primary btn-lg" :disabled="renaming">Save</button><button type="button" class="btn btn-ghost btn-lg" @click="rename = null">Cancel</button></form>
         <div v-else class="flex flex-wrap items-end gap-3"><h1 class="text-5xl break-words">{{ state.campaign.name }}</h1><button v-if="state.me.isDm" class="btn btn-sm" @click="rename = state.campaign.name">Rename</button></div>
         <p v-if="renameError" role="alert" class="font-bold text-error">{{ renameError }}</p><p class="mt-1">{{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}</p></div>
-      <button class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">Save my private link</button>
+      <button v-if="!state.viaEmail" class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">Save my private link</button>
     </header>
     <div v-if="showLink" class="room mt-4 max-w-2xl p-4"><p class="mb-2">This link is your key. Bookmark it to come back, and don't share it: anyone with it can change your answers.</p><CopyLink :url="url" label="Your private link" /></div>
+
+    <p v-if="state.viaEmail" class="mt-3">You opened this from an email link, which stops working after 60 days. Keep using your own saved link for the long term{{ state.members.find((m) => m.id === state!.me.id)?.isDm ? ', and to edit the game as DM' : '' }}.</p>
 
     <nav class="tabs tabs-border mt-5 mb-5" aria-label="Views">
       <button class="tab text-lg" :class="tab === 'home' && 'tab-active font-bold'" :aria-current="tab === 'home'" @click="tab = 'home'; load()">Home</button>
