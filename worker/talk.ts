@@ -18,6 +18,9 @@ interface Who {
   id: string
   name: string
   dm: boolean
+  campaign: string
+  /** Of the private key they came with, so it can be checked again. */
+  hash: string
   /** Counts connections, so the oldest can be told apart. */
   seq?: number
 }
@@ -26,6 +29,8 @@ interface RoomRow {
   name: string
   open: number
   floor: number
+  /** Messages ever said here. Counted in each room alone, so numbers give away nothing about the others. */
+  said: number
 }
 type Row = Record<string, SqlStorageValue>
 class Refused extends Error {}
@@ -34,7 +39,13 @@ const no = (message: string): never => {
 }
 
 const IDLE = 24 * 3600e3,
+  /** How often an open chat checks that everyone's link still works. */
+  CHECK = 3600e3,
   SOCKETS_EACH = 5,
+  /** Frames one person may send in ten seconds, of any kind. */
+  BUSY = 60,
+  /** People a room, or the list of who is where, may hold. Some may have left the party since. */
+  CROWD = MAX_MEMBERS * 2,
   FRAME = 8192
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,40}$/.test(v)
 const line = (v: unknown, max: number) => {
@@ -49,6 +60,7 @@ const line = (v: unknown, max: number) => {
 export class TableTalk extends DurableObject<Env> {
   private ready: boolean
   private said = new Map<string, number[]>()
+  private frames = new Map<string, number[]>()
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.ready = !!this.rows("SELECT 1 FROM sqlite_master WHERE name = 'messages'").length
@@ -64,14 +76,14 @@ export class TableTalk extends DurableObject<Env> {
       CREATE TABLE talk (open INTEGER NOT NULL, locked INTEGER NOT NULL, active INTEGER NOT NULL);
       INSERT INTO talk VALUES (0, 0, 0);
       -- floor: messages up to this one were said in private, and stay with those who were there.
-      CREATE TABLE rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, open INTEGER NOT NULL, floor INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE rooms (id TEXT PRIMARY KEY, name TEXT NOT NULL, open INTEGER NOT NULL, floor INTEGER NOT NULL DEFAULT 0,
+        said INTEGER NOT NULL DEFAULT 0);
       INSERT INTO rooms (id, name, open) VALUES ('${MAIN}', 'The table', 1);
-      -- since: the last message said before they were let in.
-      CREATE TABLE guests (room TEXT NOT NULL, member TEXT NOT NULL, since INTEGER NOT NULL, PRIMARY KEY (room, member));
+      -- since: the last message said before they were let in. moved: let in only by being moved there.
+      CREATE TABLE guests (room TEXT NOT NULL, member TEXT NOT NULL, since INTEGER NOT NULL, moved INTEGER NOT NULL, PRIMARY KEY (room, member));
       CREATE TABLE places (member TEXT PRIMARY KEY, room TEXT NOT NULL);
-      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, room TEXT NOT NULL, member TEXT NOT NULL, name TEXT NOT NULL,
-        dm INTEGER NOT NULL, shout INTEGER NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, key TEXT NOT NULL, UNIQUE (member, key, room));
-      CREATE INDEX by_room ON messages (room, id);`)
+      CREATE TABLE messages (id INTEGER NOT NULL, room TEXT NOT NULL, member TEXT NOT NULL, name TEXT NOT NULL,
+        dm INTEGER NOT NULL, shout INTEGER NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (room, id), UNIQUE (member, key, room));`)
     this.ready = true
   }
 
@@ -90,20 +102,22 @@ export class TableTalk extends DurableObject<Env> {
   private place(member: string): string {
     return this.rows<{ room: string }>('SELECT room FROM places WHERE member = ?', member)[0]?.room ?? MAIN
   }
-  private last() {
-    return this.rows<{ n: number }>('SELECT coalesce(max(id), 0) AS n FROM messages')[0]!.n
-  }
   /** The last message this player may not read there, or null if they may not be there. */
   private before(member: string, r: RoomRow): number | null {
     const g = this.rows<{ since: number }>('SELECT since FROM guests WHERE room = ? AND member = ?', r.id, member)[0]
     return r.open ? Math.min(r.floor, g?.since ?? r.floor) : (g?.since ?? null)
   }
-  private let(member: string, r: RoomRow) {
-    if (this.before(member, r) === null) this.rows('INSERT INTO guests VALUES (?, ?, ?)', r.id, member, this.last())
-  }
   /** Puts them in a room, and shows it to them. */
   private put(member: string, r: RoomRow, by: 'dm' | 'me') {
-    if (this.place(member) === r.id) return
+    const from = this.place(member)
+    if (from === r.id) return
+    // Being moved out undoes being moved in. Someone chosen by name may still walk back.
+    if (by === 'dm')
+      this.rows(
+        'DELETE FROM guests WHERE room = ? AND member = ? AND moved = 1 AND room IN (SELECT id FROM rooms WHERE open = 0)',
+        from,
+        member,
+      )
     this.rows('INSERT INTO places VALUES (?1, ?2) ON CONFLICT (member) DO UPDATE SET room = ?2', member, r.id)
     for (const [ws, w] of this.people())
       if (w.id === member && !w.dm) {
@@ -198,17 +212,24 @@ export class TableTalk extends DurableObject<Env> {
     if (!this.talk.open) return
     for (const r of w.dm ? this.rooms() : [this.room(this.place(w.id))]) this.send(ws, this.log(r, w))
   }
+  private busy(all: Map<string, number[]>, w: Who, most: number) {
+    const now = Date.now(),
+      key = w.id + w.dm,
+      recent = (all.get(key) ?? []).filter((t) => t > now - 10_000)
+    all.set(key, recent)
+    if (recent.length >= most) return true
+    recent.push(now)
+    return false
+  }
   private say(w: Who, rooms: RoomRow[], text: string, key: unknown, shout: boolean) {
     if (!isId(key)) return no('That message could not be read.')
-    const now = Date.now(),
-      recent = (this.said.get(w.id) ?? []).filter((t) => t > now - 10_000)
-    if (recent.length >= 15) no('Slow down a little.')
-    this.said.set(w.id, [...recent, now])
+    const now = Date.now()
+    if (this.busy(this.said, w, 15)) no('Slow down a little.')
     for (const r of rooms) {
-      // The same key again is the same message, sent again after a lost connection.
       const m = this.rows<Row>(
-        `INSERT INTO messages (room, member, name, dm, shout, text, at, key) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT DO NOTHING RETURNING *`,
+        `INSERT INTO messages (id, room, member, name, dm, shout, text, at, key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        RETURNING *`,
+        r.said + 1,
         r.id,
         w.id,
         w.name,
@@ -217,8 +238,8 @@ export class TableTalk extends DurableObject<Env> {
         text,
         now,
         key,
-      )[0]
-      if (!m) continue
+      )[0]!
+      this.rows('UPDATE rooms SET said = said + 1 WHERE id = ?', r.id)
       this.rows(
         'DELETE FROM messages WHERE room = ?1 AND id <= (SELECT id FROM messages WHERE room = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)',
         r.id,
@@ -234,26 +255,66 @@ export class TableTalk extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const who = JSON.parse(request.headers.get('X-Who')!) as Who
     const people = this.people(),
-      mine = people.filter(([, w]) => w.id === who.id).sort(([, a], [, b]) => a.seq! - b.seq!)
+      mine = people.filter(([, w]) => w.id === who.id && w.dm === who.dm).sort(([, a], [, b]) => a.seq! - b.seq!)
     for (const [ws] of mine.slice(0, Math.max(0, mine.length - SOCKETS_EACH + 1)))
-      ws.close(GONE, 'Opened in too many places.')
+      this.drop(ws, 'Opened in too many places.')
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket]
     this.ctx.acceptWebSocket(server)
     server.serializeAttachment({ ...who, seq: Math.max(0, ...people.map(([, w]) => w.seq!)) + 1 })
+    // Their link may have ended while they were on their way here. From now on, ending it also ends this.
+    const good = await this.links([who.hash]).catch(() => null)
+    if (!good?.results.length || !server.deserializeAttachment()) {
+      this.drop(server, 'This private link no longer works.')
+      return new Response(null, { status: good ? 401 : 503 })
+    }
     this.logs(server, who)
     // Others only need telling when there is a chat to be seen in.
     this.tell(this.talk.open ? undefined : server)
     return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': PROTOCOL } })
   }
+  /** Which of these keys still open a door. */
+  private links(hashes: string[]) {
+    const list = JSON.stringify([...new Set(hashes)])
+    return this.env.DB.prepare(
+      `SELECT token_hash AS hash FROM members WHERE token_hash IN (SELECT value FROM json_each(?1))
+      UNION ALL SELECT token_hash FROM email_links WHERE expires > datetime('now') AND token_hash IN (SELECT value FROM json_each(?1))`,
+    )
+      .bind(list)
+      .all<{ hash: string }>()
+  }
+  /** Ends a connection at once: until the other end agrees to close, it could still send. */
+  private drop(ws: WebSocket, why: string, code = GONE) {
+    ws.serializeAttachment(null)
+    ws.close(code, why)
+  }
+  /** Lets go of anyone whose link has ended, should the Worker have failed to say so. */
+  private async check() {
+    const people = this.people()
+    if (!people.length) return
+    const campaign = people[0]![1].campaign
+    if (!(await this.env.DB.prepare('SELECT 1 FROM campaigns WHERE id = ?').bind(campaign).first())) return this.erase()
+    const { results } = await this.links(people.map(([, w]) => w.hash)),
+      good = new Set(results.map((r) => r.hash)),
+      ended = people.filter(([, w]) => !good.has(w.hash))
+    for (const [ws] of ended) this.drop(ws, 'This private link no longer works.')
+    if (ended.length && this.talk.open) this.tell()
+  }
   override async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
-    const w = ws.deserializeAttachment() as Who
+    const w = ws.deserializeAttachment() as Who | null
+    if (!w || ws.readyState !== WebSocket.OPEN) return
+    if (this.busy(this.frames, w, BUSY)) {
+      this.drop(ws, 'Too much at once.', 1008)
+      if (this.talk.open) this.tell()
+      return
+    }
     let m: Partial<FromClient> & Record<string, unknown>
     try {
       if (typeof data !== 'string' || data.length > FRAME) throw 0
       m = JSON.parse(data) as typeof m
       if (!m || typeof m !== 'object') throw 0
     } catch {
-      ws.close(1008, 'That could not be read.')
+      this.drop(ws, 'That could not be read.', 1008)
+      if (this.talk.open) this.tell()
       return
     }
     try {
@@ -279,6 +340,13 @@ export class TableTalk extends DurableObject<Env> {
     if (!w.dm && m.t !== 'say' && m.t !== 'go') no('Only the DM can do that.')
     if (m.t === 'open') return this.start()
     if (!this.talk.open) no('The chat is closed.')
+    // The same key again is the same message, sent again after a lost connection.
+    if (
+      (m.t === 'say' || m.t === 'all') &&
+      isId(m.key) &&
+      this.rows('SELECT 1 FROM messages WHERE member = ? AND key = ?', w.id, m.key).length
+    )
+      return this.send(ws, { t: 'ok', key: m.key })
     switch (m.t) {
       case 'say': {
         const r = this.room(m.room)
@@ -312,20 +380,21 @@ export class TableTalk extends DurableObject<Env> {
           return this.tell()
         }
         const r = this.room(m.id)
-        // Whoever is inside stays inside when the door closes.
-        if (r.open && !open)
-          for (const id of this.inside(r.id))
-            this.rows(
-              'INSERT INTO guests VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET since = ?3',
-              r.id,
-              id,
-              this.before(id, r),
-            )
+        // Whoever is inside stays inside when the door closes, and nobody else may come in.
+        if (r.open && !open) {
+          const inside = this.inside(r.id).map((id) => [id, this.before(id, r)] as const)
+          this.rows(
+            'DELETE FROM guests WHERE room = ?1 AND member NOT IN (SELECT member FROM places WHERE room = ?1)',
+            r.id,
+          )
+          for (const [id, since] of inside)
+            this.rows('INSERT INTO guests VALUES (?1, ?2, ?3, 1) ON CONFLICT DO UPDATE SET since = ?3', r.id, id, since)
+        }
         this.rows(
           'UPDATE rooms SET name = ?, open = ?, floor = ? WHERE id = ?',
           name,
           Number(open),
-          !r.open && open ? this.last() : r.floor,
+          !r.open && open ? r.said : r.floor,
           r.id,
         )
         this.settle()
@@ -343,7 +412,7 @@ export class TableTalk extends DurableObject<Env> {
       case 'guest': {
         const r = this.room(m.room)
         if (!isId(m.member)) return no('That player is gone.')
-        if (m.on === true) this.admit(m.member, r)
+        if (m.on === true) this.admit(m.member, r, false)
         else this.rows('DELETE FROM guests WHERE room = ? AND member = ?', r.id, m.member)
         this.settle()
         return this.tell()
@@ -351,7 +420,7 @@ export class TableTalk extends DurableObject<Env> {
       case 'move': {
         const r = this.room(m.room)
         if (!isId(m.member)) return no('That player is gone.')
-        this.admit(m.member, r)
+        this.admit(m.member, r, true)
         this.put(m.member, r, 'dm')
         return this.tell()
       }
@@ -359,24 +428,28 @@ export class TableTalk extends DurableObject<Env> {
         const r = this.room(m.room)
         if (!Array.isArray(m.members) || m.members.length > MAX_MEMBERS || !m.members.every(isId))
           return no('That could not be read.')
-        for (const id of m.members as string[]) {
-          this.admit(id, r)
-          this.put(id, r, 'dm')
-        }
+        // Everyone is let in before anyone is told, so a full room moves nobody.
+        for (const id of m.members as string[]) this.admit(id, r, true)
+        for (const id of m.members as string[]) this.put(id, r, 'dm')
         return this.tell()
       }
       default:
         no('That could not be read.')
     }
   }
-  private admit(member: string, r: RoomRow) {
-    if (r.open) return
-    if (
-      this.before(member, r) === null &&
-      this.rows<{ n: number }>('SELECT count(*) AS n FROM guests WHERE room = ?', r.id)[0]!.n >= MAX_MEMBERS * 2
-    )
-      no('That room is full.')
-    this.let(member, r)
+  private admit(member: string, r: RoomRow, moving: boolean) {
+    const full = (where: string, ...v: unknown[]) =>
+      this.rows<{ n: number }>(`SELECT count(*) AS n FROM ${where}`, ...v)[0]!.n >= CROWD && no('That room is full.')
+    if (!r.open) {
+      if (this.before(member, r) === null) {
+        full('guests WHERE room = ?', r.id)
+        this.rows('INSERT INTO guests VALUES (?, ?, ?, ?)', r.id, member, r.said, Number(moving))
+      } else if (!moving) this.rows('UPDATE guests SET moved = 0 WHERE room = ? AND member = ?', r.id, member)
+    }
+    if (moving && !this.rows('SELECT 1 FROM places WHERE member = ?', member).length) {
+      full('places')
+      this.rows('INSERT INTO places VALUES (?, ?)', member, MAIN)
+    }
   }
   /** Players who are in a room, or would be if they were here. */
   private inside(room: string): string[] {
@@ -388,7 +461,8 @@ export class TableTalk extends DurableObject<Env> {
     this.prepare()
     if (this.talk.open) return
     this.rows('UPDATE talk SET open = 1, active = ?', Date.now())
-    void this.ctx.storage.setAlarm(Date.now() + IDLE)
+    void this.ctx.storage.setAlarm(Date.now() + CHECK)
+    this.ctx.waitUntil(this.check())
     this.tell()
   }
   /** Rooms and who may enter them are kept for next time. */
@@ -396,16 +470,19 @@ export class TableTalk extends DurableObject<Env> {
     this.rows('UPDATE talk SET open = 0, locked = 0')
     this.rows('DELETE FROM messages')
     this.rows('DELETE FROM places')
-    // Message numbers never start over, so nobody is let in to more than they were.
+    // Message numbers never start over, so nobody is let in to more than they were. Moves end with the chat.
+    this.rows('DELETE FROM guests WHERE moved = 1')
     void this.ctx.storage.deleteAlarm()
     this.tell()
   }
-  /** A chat someone forgot to close. */
+  /** Closes a chat someone forgot to. */
   override async alarm() {
     const { open, active } = this.talk
     if (!open) return
-    if (Date.now() - active >= IDLE) this.finish()
-    else await this.ctx.storage.setAlarm(active + IDLE)
+    if (Date.now() - active >= IDLE) return this.finish()
+    // Set first, so trouble reaching the database can't stop the next one.
+    await this.ctx.storage.setAlarm(Math.min(active + IDLE, Date.now() + CHECK))
+    await this.check()
   }
 
   // ---- Called by the Worker when the party changes ----
@@ -414,7 +491,7 @@ export class TableTalk extends DurableObject<Env> {
   }
   /** Their link changed, or they left. An open connection must not outlive it. */
   async expel(member: string, forget: boolean) {
-    for (const [ws, w] of this.people()) if (w.id === member) ws.close(GONE, 'This private link no longer works.')
+    for (const [ws, w] of this.people()) if (w.id === member) this.drop(ws, 'This private link no longer works.')
     if (!this.ready) return
     if (forget) {
       this.rows('DELETE FROM places WHERE member = ?', member)
@@ -423,7 +500,7 @@ export class TableTalk extends DurableObject<Env> {
     if (this.talk.open) this.tell()
   }
   async erase() {
-    for (const ws of this.ctx.getWebSockets()) ws.close(GONE, 'This campaign was deleted.')
+    for (const ws of this.ctx.getWebSockets()) this.drop(ws, 'This campaign was deleted.')
     await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
     this.ready = false
@@ -431,11 +508,17 @@ export class TableTalk extends DurableObject<Env> {
 }
 
 /** Keeps the chat in step with the party. The change itself is already saved, so trouble here is only logged. */
-export async function tellTalk(env: Env, campaign: string, fn: (talk: DurableObjectStub<TableTalk>) => Promise<void>) {
+export async function tellTalk(
+  env: Env,
+  campaign: string,
+  fn: (talk: DurableObjectStub<TableTalk>) => Promise<void>,
+): Promise<boolean> {
   for (const last of [false, true])
     try {
-      return await fn(env.TALK.getByName(campaign))
+      await fn(env.TALK.getByName(campaign))
+      return true
     } catch (e) {
       if (last) console.error(JSON.stringify({ message: 'table talk out of step', error: String(e) }))
     }
+  return false
 }

@@ -68,10 +68,11 @@ it('S-2 deletes unconfirmed addresses after they expire, and masks the domain', 
   await subscribe(gm, 'dee@mail.smith.co.test')
   await call('POST', '/subscribe', p, { email: 'typo@x.test', turnstile: 'subscribe' })
   expect((await state(gm)).subscription.email).toBe('d***@m***.test')
-  const count = () => DB.prepare('SELECT count(*) n FROM subscribers').first('n')
+  const count = () =>
+    DB.prepare('SELECT (SELECT count(*) FROM subscribers) + (SELECT count(*) FROM new_addresses) n').first('n')
   await cron()
   expect(await count()).toBe(2)
-  await DB.prepare("UPDATE subscribers SET confirm_expires = datetime('now', '-1 minute') WHERE active = 0").run()
+  await DB.prepare("UPDATE new_addresses SET expires = datetime('now', '-1 minute')").run()
   await cron()
   expect(await count()).toBe(1)
   await DB.prepare('DELETE FROM subscribers').run()
@@ -204,9 +205,7 @@ it('caps the party at 20', async () => {
 it('expired confirmation links do nothing', async () => {
   const gm = await create()
   await call('POST', '/subscribe', gm, { email: 'a@x.test', turnstile: 'subscribe' })
-  await DB.prepare(
-    "UPDATE subscribers SET confirm_expires = datetime('now', '-1 minute') WHERE email = 'a@x.test' AND active = 0",
-  ).run()
+  await DB.prepare("UPDATE new_addresses SET expires = datetime('now', '-1 minute') WHERE email = 'a@x.test'").run()
   expect(
     (await call('POST', '/confirm', undefined, { key: sent[0]!.text.match(/confirm\/([\w-]{32})/)![1] })).status,
   ).toBe(404)

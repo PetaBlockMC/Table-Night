@@ -13,7 +13,7 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 export function render(m: Mail, site: string) {
   const footer = m.leaveKey
     ? `You get these because you confirmed your address. Unsubscribe: ${site}/#/leave/${m.leaveKey}`
-    : "If you didn't ask for this, ignore it and you won't be emailed again."
+    : "If you didn't ask for this, you can ignore it."
   const text = `${m.text}\n\n--\n${footer}`
   const html = esc(text)
     .split('\n')

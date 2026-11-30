@@ -34,7 +34,8 @@ onMounted(() => {
 })
 onUnmounted(() => t.watch(false))
 function enter(e: KeyboardEvent) {
-  if (e.isComposing) return
+  // 229 is a letter still being composed: Safari says so only this way.
+  if (e.isComposing || e.keyCode === 229) return
   e.preventDefault()
   say()
 }
@@ -53,6 +54,7 @@ defineExpose({ focus: () => input.value?.focus() })
 <template>
   <div class="talk-room">
     <div
+      :key="t.view.value"
       ref="scroller"
       class="talk-log"
       role="log"
@@ -83,6 +85,7 @@ defineExpose({ focus: () => input.value?.focus() })
         ref="input"
         v-model="t.draft.value"
         rows="1"
+        enterkeyhint="send"
         :maxlength="MAX_TALK"
         class="textarea min-h-11 min-w-0 flex-1 resize-none"
         :aria-label="`Message ${t.room.value?.name ?? 'the room'}`"

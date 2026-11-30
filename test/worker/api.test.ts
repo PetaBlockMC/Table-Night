@@ -37,7 +37,7 @@ it('runs the whole journey', async () => {
   const gm = await create()
   let s = (await call('GET', '/state', gm)).data
   const code = s.campaign.joinCode
-  expect((await call('GET', '/join', code)).data).toEqual({ name: 'Strahd', year: 2027, open: true })
+  expect((await call('GET', '/join', code)).data).toEqual({ name: 'Strahd', year: 2027, open: true, theme: 'road' })
   const p = (await call('POST', '/join', code, { name: 'Pip', turnstile: 'join' })).data.token
   expect((await call('POST', '/join', code, { name: 'pip', turnstile: 'join' })).status).toBe(409)
   expect((await call('PUT', '/availability', p, { changes: { '2027-01-08': 'yes', '2027-01-09': 'no' } })).status).toBe(
@@ -215,7 +215,12 @@ it('email signup needs a link, Turnstile and confirmation, and can be left', asy
   expect((await call('POST', '/confirm', undefined, { key: 'a'.repeat(32) })).status).toBe(404)
   expect((await call('POST', '/confirm', undefined, { key })).status).toBe(200)
   expect((await call('POST', '/confirm', undefined, { key })).status).toBe(404)
-  expect((await call('GET', '/state', p)).data.subscription).toEqual({ email: 'p***@x***.test', active: true })
+  expect((await call('GET', '/state', p)).data.subscription).toEqual({
+    email: 'p***@x***.test',
+    active: true,
+    news: true,
+    recovers: true,
+  })
   const g = (await call('GET', '/state', gm)).data
   expect(g.subscribers).toBe(1)
   expect(JSON.stringify(g)).not.toContain('x.test')

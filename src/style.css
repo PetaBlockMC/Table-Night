@@ -4,6 +4,7 @@
 @import '@fontsource/alegreya-sans/latin-500.css';
 @import '@fontsource/alegreya-sans/latin-700.css';
 @import 'tailwindcss';
+@import './themes.css';
 @plugin 'daisyui' {
   themes: false;
 }
@@ -75,9 +76,31 @@
   --font-map: 'IM Fell English', serif;
 }
 
+/* What a theme may change. The default's own values. See themes.css. */
+:root {
+  --ink: var(--color-base-content);
+  --void: #0a1210;
+  --earth: #090d0b;
+  --trail: #9b2231;
+  --label-on: #155248;
+  --divider: '⬡ ⬢ ⬡';
+  --door: url('./art/door.webp');
+  --cavern: url('./art/cavern.webp');
+  --eye: url('./art/eye.webp');
+  --ember: #ffcf7a;
+  --ember-glow: #ff9b36;
+  --mote: #a9ffe6;
+  --mote-glow: #3fd8b0;
+  --crystal: #3fd8b038;
+  --mist-tint: none;
+  --edge-x: repeating-linear-gradient(90deg, var(--ink) 0 22px, transparent 22px 44px);
+  --edge-x2: repeating-linear-gradient(90deg, transparent 0 22px, var(--ink) 22px 44px);
+  --edge-y: repeating-linear-gradient(0deg, var(--ink) 0 22px, transparent 22px 44px);
+  --edge-y2: repeating-linear-gradient(0deg, transparent 0 22px, var(--ink) 22px 44px);
+}
 body {
   font-size: 1.0625rem;
-  background: #0a1210;
+  background: var(--void);
 }
 #app {
   min-height: 100vh;
@@ -88,7 +111,7 @@ h1,
 h2,
 h3 {
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: var(--display-weight, 600);
   line-height: 1.1;
   text-wrap: balance;
 }
@@ -105,15 +128,14 @@ h3 {
   box-shadow: 0 10px 30px -10px #000a;
 }
 .rock {
-  --ink: var(--color-base-content);
   padding: 7px;
   border: 1.5px solid var(--ink);
   box-shadow: 0 18px 50px -12px #000c;
   background:
-    repeating-linear-gradient(90deg, var(--ink) 0 22px, transparent 22px 44px) 0 0 / 100% 5px no-repeat,
-    repeating-linear-gradient(90deg, transparent 0 22px, var(--ink) 22px 44px) 0 100% / 100% 5px no-repeat,
-    repeating-linear-gradient(0deg, var(--ink) 0 22px, transparent 22px 44px) 0 0 / 5px 100% no-repeat,
-    repeating-linear-gradient(0deg, transparent 0 22px, var(--ink) 22px 44px) 100% 0 / 5px 100% no-repeat,
+    var(--edge-x) 0 0 / 100% 5px no-repeat,
+    var(--edge-x2) 0 100% / 100% 5px no-repeat,
+    var(--edge-y) 0 0 / 5px 100% no-repeat,
+    var(--edge-y2) 100% 0 / 5px 100% no-repeat,
     var(--color-base-100);
 }
 .rock > .room {
@@ -293,21 +315,25 @@ button.cell:hover:not(:disabled) {
   overflow: hidden;
   z-index: -1;
   pointer-events: none;
-  background: #0a1210;
+  background: var(--void);
   contain: strict;
   --w: max(112vw, 200lvh);
   --h: calc(var(--w) / 1.7917);
+  --haze: 0.5;
+}
+[data-realm='road'] .scene {
   --sky: url('./art/sky.webp');
   --far: url('./art/far.webp');
   --near: url('./art/near.webp');
-  --haze: 0.5;
 }
 @media (prefers-color-scheme: dark) {
   .scene {
+    --haze: 0.16;
+  }
+  [data-realm='road'] .scene {
     --sky: url('./art/sky-night.webp');
     --far: url('./art/far-night.webp');
     --near: url('./art/near-night.webp');
-    --haze: 0.16;
   }
 }
 .plane {
@@ -347,10 +373,10 @@ button.cell:hover:not(:disabled) {
   right: -5vw;
   top: calc(100% - 22lvh);
   height: 62lvh;
-  background: linear-gradient(#090d0b00, #090d0b 24lvh 34lvh, #090d0b00);
+  background: linear-gradient(transparent, var(--earth) 24lvh 34lvh, transparent);
 }
 .cavern {
-  --img: url('./art/cavern.webp');
+  --img: var(--cavern);
   --fx: 0.78;
   transform: translateY(120lvh);
 }
@@ -368,6 +394,7 @@ button.cell:hover:not(:disabled) {
   width: 260%;
   height: 60%;
   background: url('./art/mist.webp') 0 0 / 33.333% 100% repeat-x;
+  filter: var(--mist-tint);
   opacity: var(--haze);
   animation: drift 150s linear infinite;
 }
@@ -441,8 +468,8 @@ button.cell:hover:not(:disabled) {
   width: 3px;
   height: 3px;
   border-radius: 50%;
-  background: #ffcf7a;
-  box-shadow: 0 0 6px 1px #ff9b36;
+  background: var(--ember);
+  box-shadow: 0 0 6px 1px var(--ember-glow);
   opacity: 0;
   animation: rise var(--t) var(--d) infinite linear;
 }
@@ -465,8 +492,8 @@ button.cell:hover:not(:disabled) {
   height: 36%;
 }
 .motes b {
-  background: #a9ffe6;
-  box-shadow: 0 0 8px 2px #3fd8b0;
+  background: var(--mote);
+  box-shadow: 0 0 8px 2px var(--mote-glow);
   animation-duration: calc(var(--t) * 2.6);
 }
 .crystals {
@@ -474,7 +501,7 @@ button.cell:hover:not(:disabled) {
   top: 58%;
   width: 46%;
   height: 44%;
-  background: radial-gradient(closest-side, #3fd8b038, transparent);
+  background: radial-gradient(closest-side, var(--crystal), transparent);
   animation: flicker 7s infinite alternate ease-in-out;
 }
 .eye {
@@ -482,7 +509,7 @@ button.cell:hover:not(:disabled) {
   top: 53.39%;
   width: 16.72%;
   height: 23.44%;
-  background: url('./art/eye.webp') 0 0 / 100% 100%;
+  background: var(--eye) 0 0 / 100% 100%;
   opacity: 0;
   transition: opacity 1.4s;
 }
@@ -550,7 +577,7 @@ button.cell:hover:not(:disabled) {
   font-size: 0.875rem;
   cursor: pointer;
   color: #fff5de;
-  background: #0a1210d9;
+  background: color-mix(in srgb, var(--void) 85%, transparent);
   border: 1px solid #fff5de66;
 }
 .still .scene *,
@@ -558,7 +585,8 @@ button.cell:hover:not(:disabled) {
   animation: none !important;
 }
 .still .sparks,
-.still .motes {
+.still .motes,
+.still .weather {
   display: none;
 }
 
@@ -597,7 +625,7 @@ button.cell:hover:not(:disabled) {
 }
 .trail {
   fill: none;
-  stroke: #9b2231;
+  stroke: var(--trail);
   stroke-width: 6;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -639,7 +667,7 @@ button.cell:hover:not(:disabled) {
   border: 1px solid #2a1e1599;
 }
 .realm-name:hover:not(:disabled) {
-  background: #155248;
+  background: var(--label-on);
   color: #fff8e6;
 }
 .realm-name.gone {
@@ -686,7 +714,7 @@ button.cell:hover:not(:disabled) {
 .doors i {
   position: absolute;
   inset: 0 50% 0 0;
-  background: url('./art/door.webp') 0 45% / 200% auto;
+  background: var(--door) 0 45% / 200% auto;
   transform-origin: 0 50%;
 }
 .doors i + i {
@@ -801,7 +829,7 @@ section.on-art::before {
 }
 .prose-sheet :is(h2, h3, h4) {
   font-family: var(--font-display);
-  font-weight: 600;
+  font-weight: var(--display-weight, 600);
   line-height: 1.15;
 }
 /* The editor's levels 2 and 3 are read as h3 and h4, under the title. */
@@ -833,7 +861,7 @@ section.on-art::before {
   text-align: center;
 }
 .prose-sheet hr::before {
-  content: '⬡ ⬢ ⬡';
+  content: var(--divider);
   letter-spacing: 0.4em;
   color: var(--color-secondary);
 }
@@ -1212,4 +1240,113 @@ header.on-art .sheet {
 .talk-bar .btn {
   flex-shrink: 0;
   margin-inline: 0.5rem;
+}
+
+/* ---- Themes ---- */
+.weather {
+  display: none;
+  position: absolute;
+  inset: 0;
+}
+.weather b {
+  position: absolute;
+  width: var(--s);
+  height: var(--s);
+  border-radius: 50%;
+  opacity: 0;
+  animation: var(--t) linear var(--d) infinite;
+}
+@keyframes fall {
+  10%,
+  80% {
+    opacity: 0.8;
+  }
+  to {
+    opacity: 0;
+    transform: translate(var(--dx), 70vh);
+  }
+}
+@keyframes blow {
+  15%,
+  70% {
+    opacity: 0.7;
+  }
+  to {
+    opacity: 0;
+    transform: translate(45vw, -6vh);
+  }
+}
+@keyframes wander {
+  20%,
+  40% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+    transform: translate(var(--dx), -9vh);
+  }
+  65%,
+  85% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translate(calc(var(--dx) * -0.6), -16vh);
+  }
+}
+.theme-list {
+  display: grid;
+  gap: 0.75rem;
+}
+.theme-card {
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  cursor: pointer;
+  border: 1.5px solid var(--color-base-300);
+  display: flex;
+}
+.theme-card img {
+  width: 38%;
+  max-width: 14rem;
+  object-fit: cover;
+}
+@media (min-width: 64rem) {
+  .theme-list {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .theme-card {
+    flex-direction: column;
+  }
+  .theme-card img {
+    width: 100%;
+    max-width: none;
+  }
+}
+.party-list li {
+  border-bottom: 1.5px solid var(--color-base-300);
+}
+@media (min-width: 64rem) {
+  .party-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 2.5rem;
+  }
+}
+.theme-card:hover {
+  border-color: var(--color-primary);
+}
+.theme-card[aria-pressed='true'] {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+/* Questions (lib/ask). */
+.ask {
+  margin: auto;
+  width: min(28rem, calc(100vw - 2rem));
+  color: inherit;
+}
+.ask::backdrop {
+  background: #000a;
 }

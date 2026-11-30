@@ -72,6 +72,7 @@ async function create() {
         Everyone marks their free nights for the year. Table Night finds the ones where you can actually play.
       </p>
       <a class="btn btn-primary btn-lg mt-7" href="#start" @click.prevent="down">Start a campaign calendar</a>
+      <a class="link mt-4 text-lg" href="#/recover">Recover my games by email</a>
     </section>
     <div
       id="start"
@@ -95,8 +96,9 @@ async function create() {
               the map.
             </p>
             <p class="mt-3 text-sm">
-              No accounts or advertising trackers. Your private link is your only key, so save it. A calendar is deleted
-              a year after its year ends. Creating or joining uses a Cloudflare bot check.
+              No accounts or advertising trackers. Your private link is your key, so save it; adding an email to your
+              game lets you recover it. A calendar is deleted a year after its year ends. Creating or joining uses a
+              Cloudflare bot check.
             </p>
           </div>
         </div>

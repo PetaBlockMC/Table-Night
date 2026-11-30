@@ -2,11 +2,23 @@
 import TalkDesk from './TalkDesk.vue'
 import TalkRoom from './TalkRoom.vue'
 import TalkRooms from './TalkRooms.vue'
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { pin, pinned, type Talk } from '../lib/talk'
 import type { Member } from '../../shared/types'
 const props = defineProps<{ talk: Talk; isDm: boolean; members: Member[]; me: string }>()
 const t = props.talk
+const emit = defineEmits<{ refresh: [] }>()
+/** Someone who joined the party since this page was loaded. */
+const asked = new Set<string>()
+watch(
+  () => [...(t.state.value.online ?? []), ...t.state.value.rooms.flatMap((r) => r.here)],
+  (ids) => {
+    const fresh = ids.filter((id) => !asked.has(id) && !props.members.some((m) => m.id === id))
+    for (const id of fresh) asked.add(id)
+    if (fresh.length) emit('refresh')
+  },
+  { immediate: true },
+)
 /** Others in the room on screen. */
 const company = computed(() => {
   const ids = (t.room.value?.here ?? []).filter((id) => id !== props.me)

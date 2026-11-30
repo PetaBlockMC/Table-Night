@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted } from 'vue'
-import { monthArt } from '../lib/realm'
+import { monthArt } from '../lib/theme'
 import { MONTHS, WEEKDAYS, monthDates, pretty, weekday } from '../../shared/dates'
 export interface Cell {
   cls?: string

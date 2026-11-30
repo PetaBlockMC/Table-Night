@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fromText, type Doc } from '../../shared/richtext'
 import type { Post } from '../../shared/types'
@@ -7,7 +7,8 @@ const request = vi.hoisted(() => vi.fn())
 vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()), api: request }))
 import { ApiError } from '../../src/lib/api'
 import { draftKey, readDraft, writeDraft } from '../../src/lib/draft'
-import { mayLeave } from '../../src/lib/unsaved'
+import { asking } from '../../src/lib/ask'
+import { unsaved } from '../../src/lib/unsaved'
 import UpdatesPanel from '../../src/components/UpdatesPanel.vue'
 import RichDoc from '../../src/components/RichDoc.vue'
 import RichText from '../../src/components/RichText.vue'
@@ -51,6 +52,7 @@ beforeEach(() => {
   request.mockReset()
   request.mockResolvedValue({})
 })
+enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -109,22 +111,22 @@ it('a refused save keeps the writing', async () => {
   expect(shown(w)).toEqual(fromText('Mine'))
 })
 it('asks before discarding changes, and only then', async () => {
-  const ask = vi.fn(() => false)
-  vi.stubGlobal('confirm', ask)
   const w = open([post('1')])
   await press(w, 'Edit')
   await button(w, 'Cancel').trigger('click')
-  expect(ask).not.toHaveBeenCalled()
+  expect(asking.value).toBeNull()
   expect(w.find('form').exists()).toBe(false)
   await press(w, 'Edit')
   await type(w, 'Mine')
-  expect(mayLeave()).toBe(false)
+  expect(unsaved()).toBe(true)
   await button(w, 'Cancel').trigger('click')
+  asking.value!.answer(false)
+  await flushPromises()
   expect(w.find('form').exists()).toBe(true)
-  ask.mockReturnValue(true)
   await button(w, 'Cancel').trigger('click')
+  asking.value!.answer(true)
+  await flushPromises()
   expect(w.find('form').exists()).toBe(false)
-  expect(mayLeave()).toBe(true)
 })
 
 describe('drafts', () => {

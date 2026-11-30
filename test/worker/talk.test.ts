@@ -11,7 +11,7 @@ afterEach(() => {
 let n = 0
 
 /** Someone with the chat open: what they can see now, and everything they were sent. */
-async function join(token: string) {
+async function join(token: string, half = false) {
   const r = await SELF.fetch('http://x/api/talk', {
     headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `table-talk, ${token}` },
   })
@@ -19,7 +19,8 @@ async function join(token: string) {
   const ws = r.webSocket,
     got: FromServer[] = []
   let closed = 0
-  ws.accept()
+  // A stubborn one never answers a close.
+  ws.accept(half ? { allowHalfOpen: true } : undefined)
   sockets.push(ws)
   ws.addEventListener('message', (e) => void (e.data !== 'pong' && got.push(JSON.parse(e.data as string))))
   ws.addEventListener('close', (e) => void (closed = e.code))
@@ -317,6 +318,7 @@ describe('messages', () => {
   it('closing forgets every message and place, but keeps rooms for next time', async () => {
     const t = await playing()
     await t.dm.do({ t: 'move', member: t.pipId, room: t.crypt })
+    await t.dm.do({ t: 'guest', room: t.crypt, member: t.moId, on: true })
     await t.pipIn.say(t.crypt, 'a secret')
     await t.dm.do({ t: 'close' })
     await t.pipIn.quiet()
@@ -324,7 +326,7 @@ describe('messages', () => {
     await t.dm.do({ t: 'open' })
     expect(t.dm.state().rooms.map((r) => [r.name, r.guests])).toEqual([
       ['The table', []],
-      ['Crypt', [t.pipId]],
+      ['Crypt', [t.moId]],
     ])
     expect(t.dm.state().places).toEqual({})
     await t.dm.do({ t: 'read', room: t.crypt })
@@ -380,5 +382,121 @@ describe('keeping in step with the party', () => {
         expect(s.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'messages'").one().n).toBe(0)
       })
     }
+  })
+})
+
+describe('what a review found', () => {
+  it('a connection that was closed can do nothing more', async () => {
+    const t = await table(),
+      dm = await join(t.gm),
+      pip = await join(t.pip, true)
+    await dm.do({ t: 'open' })
+    await call('POST', `/dm/members/${t.pipId}/link`, t.gm)
+    await pip.quiet()
+    expect(pip.closed()).toBe(4001)
+    await pip.say('main', 'still here')
+    expect(dm.heard()).toEqual([])
+    const old = await join(t.gm, true)
+    await old.quiet()
+    await call('DELETE', '/dm/campaign', t.gm)
+    await old.quiet()
+    await old.do({ t: 'open' })
+    await runInDurableObject(env.TALK.getByName(t.campaign), (_i, s) => {
+      expect(s.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'messages'").one().n).toBe(0)
+    })
+  })
+  it("an emailed copy of the DM's link can't crowd out the DM", async () => {
+    const t = await playing(),
+      link = await emailLink(t.gm)
+    for (let i = 0; i < 6; i++) await join(link)
+    await t.dm.quiet()
+    expect(t.dm.closed()).toBe(0)
+  })
+  it('a connection let in just as its link ended does not last', async () => {
+    const t = await playing()
+    const late = await env.TALK.getByName(t.campaign).fetch('https://talk/', {
+      headers: {
+        Upgrade: 'websocket',
+        'X-Who': JSON.stringify({ id: t.pipId, name: 'Pip', dm: false, hash: 'ended', campaign: t.campaign }),
+      },
+    })
+    expect(late.status).toBe(401)
+    expect(late.webSocket).toBeNull()
+    await t.dm.do({ t: 'lock', on: false })
+    expect(t.dm.state().online).toHaveLength(2)
+  })
+  it('every hour, links that have ended since are let go, and a deleted campaign is erased', async () => {
+    const t = await playing(),
+      mail = await join(await emailLink(t.pip)),
+      stub = env.TALK.getByName(t.campaign)
+    await DB.prepare("UPDATE email_links SET expires = '2020-01-01'").run()
+    await runDurableObjectAlarm(stub)
+    await mail.quiet()
+    expect([mail.closed(), t.pipIn.closed()]).toEqual([4001, 0])
+    await DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(t.campaign).run()
+    await runDurableObjectAlarm(stub)
+    await t.pipIn.quiet()
+    expect(t.pipIn.closed()).toBe(4001)
+    await runInDurableObject(stub, (_i, s) => {
+      expect(s.storage.sql.exec("SELECT count(*) AS n FROM sqlite_master WHERE name = 'messages'").one().n).toBe(0)
+    })
+  })
+  it('moving someone out of a private room ends the way in that moving them made', async () => {
+    const t = await playing()
+    await t.dm.do({ t: 'guest', room: t.crypt, member: t.pipId, on: true })
+    for (const r of [t.crypt, 'main']) await t.dm.do({ t: 'gather', room: r, members: [t.pipId, t.moId] })
+    await t.moIn.quiet()
+    await t.pipIn.quiet()
+    expect(t.moIn.state().rooms.map((r) => r.name)).toEqual(['The table'])
+    // One chosen by name stays chosen.
+    expect(t.pipIn.state().rooms.map((r) => r.name)).toEqual(['The table', 'Crypt'])
+  })
+  it('closing a door leaves only those inside', async () => {
+    const t = await playing()
+    await t.dm.do({ t: 'guest', room: t.crypt, member: t.moId, on: true })
+    await t.dm.do({ t: 'room', id: t.crypt, name: 'Crypt', open: true })
+    await t.pipIn.do({ t: 'go', room: t.crypt })
+    await t.dm.do({ t: 'room', id: t.crypt, name: 'Crypt', open: false })
+    await t.pipIn.say(t.crypt, 'just us now')
+    await t.moIn.do({ t: 'go', room: t.crypt })
+    expect(t.moIn.error()).toBe('That room is gone.')
+    expect(t.dm.state().rooms[1]!.guests).toEqual([t.pipId])
+  })
+  it('a message sent again is answered, even from another room', async () => {
+    const t = await playing()
+    await t.pipIn.say('main', 'hello', 'once')
+    await t.dm.do({ t: 'move', member: t.pipId, room: t.crypt })
+    await t.pipIn.say('main', 'hello', 'once')
+    expect(t.pipIn.got).toEqual([{ t: 'ok', key: 'once' }])
+  })
+  it('a flood of anything is cut off', async () => {
+    const t = await playing()
+    for (let i = 0; i < 200; i++) t.pipIn.ws.send(JSON.stringify({ t: 'go', room: 'main' }))
+    await t.pipIn.quiet()
+    expect(t.pipIn.closed()).toBe(1008)
+  })
+  it('message numbers say nothing about other rooms', async () => {
+    const t = await playing()
+    await t.moIn.say('main', 'a')
+    await t.dm.say(t.crypt, 'hidden')
+    await t.dm.say(t.crypt, 'hidden')
+    await t.moIn.say('main', 'b')
+    expect((t.moIn.got.find((m) => m.t === 'msg') as any).message.id).toBe(2)
+  })
+  it('made-up players do not pile up', async () => {
+    const t = await playing()
+    for (let i = 0; i < 8; i++)
+      await t.dm.do({ t: 'gather', room: 'main', members: Array.from({ length: 20 }, (_, j) => `x${i}-${j}`) })
+    await t.dm.do({ t: 'lock', on: false })
+    expect(Object.keys(t.dm.state().places!).length).toBeLessThanOrEqual(40)
+  })
+  it('a full room moves nobody rather than some', async () => {
+    const t = await playing()
+    for (const i of [0, 1])
+      await t.dm.do({ t: 'gather', room: t.crypt, members: Array.from({ length: 19 }, (_, j) => `y${i}-${j}`) })
+    await t.dm.do({ t: 'gather', room: t.crypt, members: [t.pipId, t.moId, 'z1', 'z2'] })
+    expect(t.dm.error()).toBeTruthy()
+    await t.pipIn.quiet()
+    expect(t.pipIn.got.some((m) => m.t === 'moved')).toBe(false)
   })
 })

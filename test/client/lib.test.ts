@@ -10,7 +10,7 @@ import type { Marks, State } from '../../shared/types'
 
 const prefs = { cadence: 'weekly', startDate: '2027-01-08', startFlex: 3, weekdays: [], minPlayers: 0 } as const
 const make = (marks: Marks = {}, year = 2027): State => ({
-  campaign: { id: 'c', name: 'C', year, openJoin: true, info: '', prefs: { ...prefs, weekdays: [] } },
+  campaign: { id: 'c', name: 'C', year, openJoin: true, info: '', theme: 'road', prefs: { ...prefs, weekdays: [] } },
   games: [],
   posts: [],
   morePosts: false,

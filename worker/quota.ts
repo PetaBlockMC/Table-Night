@@ -6,6 +6,7 @@ export const LIMITS = {
   chatPerSite: 500,
   signupsPerCampaign: 30,
   signupsPerPerson: 3,
+  recoveriesPerAddress: 5,
   newsPerCampaign: 10,
   emailsPerSite: 500,
   picturesPerCampaign: 30,

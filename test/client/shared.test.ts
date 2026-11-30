@@ -55,6 +55,7 @@ const state = (over: object = {}): State => ({
     year: 2027,
     openJoin: true,
     info: '',
+    theme: 'road',
     prefs: { cadence: 'biweekly', startDate: '2027-01-08', startFlex: 3, weekdays: [5], minPlayers: 1, ...over },
   },
   games: [],

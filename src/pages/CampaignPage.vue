@@ -13,8 +13,9 @@ import TalkDock from '../components/TalkDock.vue'
 import GameInfo from '../components/GameInfo.vue'
 import { api, linkFor, message } from '../lib/api'
 import { useAvailability } from '../lib/availability'
+import { setTheme, startTheme, theme } from '../lib/theme'
 import { pinned, useTalk } from '../lib/talk'
-import { mayLeave, unsaved } from '../lib/unsaved'
+import { leave, unsaved } from '../lib/unsaved'
 import { saveProposal } from '../lib/proposal'
 import { MONTHS, monthDates, pretty, todayLocal } from '../../shared/dates'
 import { bestNights, planSchedule, rateNight } from '../../shared/planner'
@@ -39,11 +40,17 @@ const BRUSHES = [
   ['clear', 'Erase'],
 ] as const
 
+let gone = false
 async function refresh() {
   const first = !state.value
   await load()
+  if (gone) return
   const s = state.value
-  if (!s) return
+  if (!s) {
+    if (!theme.value) startTheme(false)
+    return
+  }
+  setTheme(s.campaign.theme)
   if (first && !s.viaEmail && !Object.keys(s.availability[s.me.id] ?? {}).length) showLink.value = true // first visit: save the key
   document.title = `${s.campaign.name} · Table Night`
 }
@@ -67,6 +74,7 @@ onMounted(() => {
   addEventListener('beforeunload', onLeave)
 })
 onUnmounted(() => {
+  gone = true
   void flush(true)
   document.title = 'Table Night'
   document.removeEventListener('visibilitychange', onHide)
@@ -97,30 +105,31 @@ const best = computed(() => (state.value ? bestNights(state.value, today.value) 
 const schedule = computed(() => (state.value ? planSchedule(state.value, today.value) : []))
 const chosen = computed(() => new Set(schedule.value.flatMap((x) => (x.night ? [x.night.date] : []))))
 const confirmed = computed(() => new Set(state.value?.games.map((g) => g.date)))
-async function toMonth(m: number) {
-  if (!go('mine')) return
-  await nextTick()
-  document.getElementById(`month-${m}`)?.scrollIntoView({ block: 'center' })
-}
+const toMonth = (m: number) =>
+  go('mine', async () => {
+    await nextTick()
+    document.getElementById(`month-${m}`)?.scrollIntoView({ block: 'center' })
+  })
 /** Every change of tab comes through here, because leaving one drops what is being written in it. */
-function go(t: typeof tab.value): boolean {
-  if (t !== tab.value && !mayLeave()) return false
-  tab.value = t
-  // On a phone the row of tabs is wider than the screen.
-  void nextTick(() => document.querySelector('.leaf.on')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }))
-  return true
+function go(t: typeof tab.value, then?: () => unknown) {
+  const turn = () => {
+    tab.value = t
+    // On a phone the row of tabs is wider than the screen.
+    void nextTick(() => document.querySelector('.leaf.on')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }))
+    then?.()
+  }
+  if (t === tab.value) turn()
+  else leave(turn)
 }
-function show(t: typeof tab.value) {
-  if (go(t)) void refresh()
-}
+const show = (t: typeof tab.value) => go(t, refresh)
 /** The wiki page being read, remembered while the app is open. */
 const wikiPage = ref<string | null>(null)
 function openWiki(id: string) {
-  if (go('wiki')) wikiPage.value = id
+  go('wiki', () => (wikiPage.value = id))
 }
 const draftDate = ref('')
 function draftGame(d: string) {
-  if (go('home')) draftDate.value = d
+  go('home', () => (draftDate.value = d))
 }
 const everyoneCount = computed(() => best.value.filter((n) => n.everyone).length)
 const waiting = computed(
@@ -201,6 +210,7 @@ const url = computed(() => linkFor('me', props.token))
         <h1 class="text-4xl">The door won't open</h1>
         <p class="my-4" role="alert">{{ error }}</p>
         <button class="btn btn-primary" @click="refresh">Try again</button>
+        <a class="btn btn-ghost" href="#/recover">Recover by email</a>
       </div>
     </div>
   </main>
@@ -266,7 +276,7 @@ const url = computed(() => linkFor('me', props.token))
         class="leaf"
         :class="tab === 'talk' && 'on'"
         :aria-current="tab === 'talk'"
-        @click="go('talk')"
+        @click="show('talk')"
       >
         Table talk
         <span v-if="talk.total.value && tab !== 'talk'" class="new"
@@ -454,6 +464,7 @@ const url = computed(() => linkFor('me', props.token))
       :is-dm="state.me.isDm"
       :members="state.members"
       :me="state.me.id"
+      @refresh="refresh()"
     />
     <PartyPanel
       v-else-if="tab === 'party' && state.me.isDm"

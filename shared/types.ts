@@ -1,4 +1,5 @@
 import type { Doc } from './richtext'
+import type { Theme } from './themes'
 
 export type Status = 'yes' | 'maybe' | 'no'
 export type Cadence = 'weekly' | 'biweekly' | 'triweekly' | 'fourweekly' | 'monthly'
@@ -26,6 +27,7 @@ export interface Campaign {
   openJoin: boolean
   prefs: Prefs
   info: string
+  theme: Theme
   /** Only sent to the DM. */
   joinCode?: string
 }
@@ -75,7 +77,7 @@ export interface State {
   /** Opened from an emailed link, which expires and never carries DM powers. */
   viaEmail?: boolean
   /** Your own signup, with the address masked. */
-  subscription: { email: string; active: boolean } | null
+  subscription: { email: string; active: boolean; news: boolean; recovers: boolean; pending?: string } | null
   /** Confirmed subscribers. Only sent to the DM, and never the addresses. */
   subscribers?: number
   campaign: Campaign

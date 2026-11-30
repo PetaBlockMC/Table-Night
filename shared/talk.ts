@@ -51,6 +51,8 @@ export type FromServer =
   | { t: 'log'; room: string; messages: TalkMessage[] }
   | { t: 'msg'; message: TalkMessage }
   | { t: 'moved'; room: string; by: 'dm' | 'me' }
+  /** A message sent again was already heard. */
+  | { t: 'ok'; key: string }
   | { t: 'no'; error: string; key?: string }
 export type FromClient =
   | { t: 'say'; room: string; text: string; key: string }

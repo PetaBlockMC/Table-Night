@@ -1,9 +1,23 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { buildProposal, MAX_MESSAGE, type ChatMessage, type ChatReply, type ToolCall } from '../../shared/assistant'
 import { addDays, isDate } from '../../shared/dates'
 import type { Status } from '../../shared/types'
 import { ask } from '../assistant'
-import { auth, body, fail, getCampaign, hash, human, limit, newToken, site, text, type App } from '../http'
+import {
+  auth,
+  body,
+  emailOf,
+  fail,
+  getCampaign,
+  hash,
+  human,
+  limit,
+  newToken,
+  NOT_VALID,
+  site,
+  text,
+  type App,
+} from '../http'
 import { mailer } from '../mail'
 import { mailError } from '../notify'
 import { ALL_CHAT, ALL_EMAIL, LIMITS, refund, spend } from '../quota'
@@ -16,18 +30,34 @@ export const member = new Hono<App>()
 member.get('/state', auth, async (c) => c.json(await loadState(c, true)))
 member.get('/posts', auth, async (c) => c.json(await olderPosts(c, c.req.query('before') ?? '')))
 
-member.post('/subscribe', auth, async (c) => {
+/** The address can bring its owner back in, so a link from an email, which may have been forwarded, can't touch it. */
+const ownLink: MiddlewareHandler<App> = async (c, next) => {
+  if (c.get('member').via_email) fail(403, 'Open this game with your own private link to change your email address.')
+  await next()
+}
+/** Their row, as long as their link still works: it may be replaced while a request runs. */
+const MINE = 'member_id = ?1 AND EXISTS (SELECT 1 FROM members WHERE id = ?1 AND token_hash = ?2)'
+member.post('/subscribe', auth, ownLink, async (c) => {
   const me = c.get('member')
   await limit(c)
   const b = await body(c),
-    email = text(b.email, 'Your email', 254).toLowerCase()
-  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email))
-    fail(400, 'Enter a valid email address.')
+    email = emailOf(b.email),
+    news = Number(b.news !== false)
   await human(c, b.turnstile, 'subscribe')
-  const now = await c.env.DB.prepare('SELECT email, active FROM subscribers WHERE member_id = ?')
-    .bind(me.id)
-    .first<{ email: string; active: number }>()
-  if (now?.active && now.email === email) return c.json({ ok: true })
+  const now = await c.env.DB.prepare(
+    'SELECT 1 FROM subscribers WHERE member_id = ?1 AND email = ?2 AND active = 1 AND recover_email = ?2',
+  )
+    .bind(me.id, email)
+    .first()
+  if (now) {
+    // Saving the address in use also calls off a change to another.
+    const [r] = await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE subscribers SET news = ?3 WHERE ${MINE}`).bind(me.id, me.token_hash, news),
+      c.env.DB.prepare(`DELETE FROM new_addresses WHERE ${MINE}`).bind(me.id, me.token_hash),
+    ])
+    if (!r!.meta.changes) fail(401, NOT_VALID)
+    return c.json({ ok: true })
+  }
   const charges = [
     { scope: `signup:${me.id}`, max: LIMITS.signupsPerPerson },
     { scope: `signup:${me.campaign_id}`, max: LIMITS.signupsPerCampaign },
@@ -35,23 +65,29 @@ member.post('/subscribe', auth, async (c) => {
   ]
   if (await spend(c, charges)) fail(429, 'Too many signups today. Try again tomorrow.')
   const key = newToken()
-  await c.env.DB.prepare(
-    `INSERT INTO subscribers (member_id, campaign_id, email, active, confirm_hash, confirm_expires, leave_key)
-    VALUES (?1, ?2, ?3, 0, ?4, datetime('now', '+2 days'), ?5)
-    ON CONFLICT (member_id) DO UPDATE SET email = ?3, active = 0, confirm_hash = ?4, confirm_expires = datetime('now', '+2 days'), leave_key = ?5`,
+  const r = await c.env.DB.prepare(
+    `INSERT INTO new_addresses (member_id, email, news, key_hash, expires)
+    SELECT id, ?3, ?4, ?5, datetime('now', '+2 days') FROM members WHERE id = ?1 AND token_hash = ?2
+    ON CONFLICT (member_id) DO UPDATE SET email = ?3, news = ?4, key_hash = ?5, expires = datetime('now', '+2 days')`,
   )
-    .bind(me.id, me.campaign_id, email, await hash(key), newToken())
+    .bind(me.id, me.token_hash, email, news, await hash(key))
     .run()
+  if (!r.meta.changes) {
+    await refund(c, charges)
+    fail(401, NOT_VALID)
+  }
   try {
     // Deliberately holds no text written by users: the address hasn't agreed to anything yet.
     await mailer.send(c.env, {
       to: email,
-      subject: 'Confirm your Table Night emails',
-      text: `Someone asked for D&D game updates at this address. If that was you, confirm here within 2 days:\n\n${site(c.env)}/#/confirm/${key}`,
+      subject: 'Confirm your Table Night address',
+      text: `Someone gave this address for their D&D game calendar. If that was you, confirm here within 2 days:\n\n${site(c.env)}/#/confirm/${key}`,
     })
   } catch (e) {
     console.error(JSON.stringify({ message: 'confirm email failed', error: mailError(e) }))
-    await c.env.DB.prepare('DELETE FROM subscribers WHERE member_id = ? AND active = 0').bind(me.id).run()
+    await c.env.DB.prepare('DELETE FROM new_addresses WHERE key_hash = ?')
+      .bind(await hash(key))
+      .run()
     // A send we couldn't make shouldn't use up anyone's tries.
     await refund(c, charges)
     return c.json(
@@ -61,8 +97,25 @@ member.post('/subscribe', auth, async (c) => {
   }
   return c.json({ ok: true }, 201)
 })
-member.delete('/subscribe', auth, async (c) => {
-  await c.env.DB.prepare('DELETE FROM subscribers WHERE member_id = ?').bind(c.get('member').id).run()
+member.patch('/subscribe', auth, ownLink, async (c) => {
+  const { news } = await body(c)
+  if (typeof news !== 'boolean') return fail(400, 'Choose whether you want game news.')
+  const me = c.get('member')
+  await c.env.DB.prepare(`UPDATE subscribers SET news = ?3 WHERE ${MINE}`)
+    .bind(me.id, me.token_hash, Number(news))
+    .run()
+  return c.json({ ok: true })
+})
+/** Forgets the address, or with ?pending only one still to be confirmed. */
+member.delete('/subscribe', auth, ownLink, async (c) => {
+  const me = c.get('member'),
+    own = [me.id, me.token_hash]
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM new_addresses WHERE ${MINE}`).bind(...own),
+    c.env.DB.prepare(`DELETE FROM subscribers WHERE ${MINE}${c.req.query('pending') ? ' AND active = 0' : ''}`).bind(
+      ...own,
+    ),
+  ])
   return c.json({ ok: true })
 })
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import TurnstileBox from './TurnstileBox.vue'
-import sage from '../art/sage.webp'
+import { art } from '../lib/theme'
 import { api, message } from '../lib/api'
 import { recent, type Said } from '../lib/chat'
 import { blocked } from '../lib/proposal'
@@ -110,7 +110,7 @@ async function accept(e: Entry) {
       aria-expanded="false"
       @click="toggle(true)"
     >
-      <img :src="sage" alt="" class="-ml-2 h-10 w-10 rounded-full" />
+      <img :src="art('sage')" alt="" class="-ml-2 h-10 w-10 rounded-full" />
       <span><span class="word">Ask the </span>Sage</span>
     </button>
     <section
@@ -121,7 +121,7 @@ async function accept(e: Entry) {
     >
       <header class="flex items-center justify-between bg-primary px-4 py-2 text-primary-content">
         <div class="flex items-center gap-3">
-          <img :src="sage" alt="" class="h-14 w-14 rounded-full border-2 border-current" />
+          <img :src="art('sage')" alt="" class="h-14 w-14 rounded-full border-2 border-current" />
           <h2 class="text-3xl">The Sage</h2>
         </div>
         <button

@@ -1,5 +1,6 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { clearDraft, draftKey, readDraft, writeDraft, type Draft } from './draft'
+import { ask } from './ask'
 import { trackUnsaved } from './unsaved'
 import type { Doc } from '../../shared/richtext'
 
@@ -57,12 +58,12 @@ export function useWriting(token: string) {
     form.value = null
     found.value = null
   }
-  function cancel() {
+  async function cancel() {
     if (found.value) {
       form.value = found.value = null // the earlier writing stays for next time
       return
     }
-    if (!dirty() || confirm('Discard what you wrote?')) done()
+    if (!dirty() || (await ask('Discard what you wrote?', 'Discard'))) done()
   }
   trackUnsaved(dirty)
   onMounted(() => {

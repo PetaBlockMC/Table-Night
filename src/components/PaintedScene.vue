@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { still, toggleStill } from '../lib/motion'
-import body from '../art/dragon-body.webp'
-import wingNear from '../art/dragon-wing-near.webp'
-import wingFar from '../art/dragon-wing-far.webp'
+import { art, theme } from '../lib/theme'
 
 // Scrolling walks down from the valley into the hoard. Only transforms change, and the
 // loop stops as soon as everything has settled.
@@ -82,16 +80,25 @@ const sparks = Array.from({ length: 16 }, (_, i) => ({
   '--d': `${-(i * 0.83)}s`,
   left: `${(i * 29) % 100}%`,
 }))
+// Snow, ash, sand or fireflies, where a theme has them.
+const flakes = Array.from({ length: 26 }, (_, i) => ({
+  '--t': `${9 + ((i * 17) % 11)}s`,
+  '--d': `${-(i * 1.37)}s`,
+  '--dx': `${((i * 53) % 24) - 12}vw`,
+  '--s': `${2 + ((i * 7) % 4)}px`,
+  left: `${(i * 41) % 104}%`,
+  top: `${(i * 23) % 90}%`,
+}))
 </script>
 <template>
   <div ref="root" class="scene" aria-hidden="true">
     <div class="plane sky" data-plane="sky"><div class="paint" /></div>
     <div class="plane" data-plane="high">
       <div class="drift high" />
-      <div v-if="!still" class="dragon">
+      <div v-if="!still && theme" :key="theme" class="dragon">
         <div class="glide">
-          <img :src="wingFar" alt="" class="wing far-wing" /><img :src="body" alt="" /><img
-            :src="wingNear"
+          <img :src="art('dragon-wing-far')" alt="" class="wing far-wing" /><img :src="art('dragon-body')" alt="" /><img
+            :src="art('dragon-wing-near')"
             alt=""
             class="wing"
           />
@@ -118,6 +125,7 @@ const sparks = Array.from({ length: 16 }, (_, i) => ({
       </div>
       <div class="earth" />
     </div>
+    <div v-if="!still" class="weather"><b v-for="(s, i) in flakes" :key="i" :style="s" /></div>
     <div class="weave" />
   </div>
   <button type="button" class="stiller" :aria-pressed="still" @click="toggleStill">

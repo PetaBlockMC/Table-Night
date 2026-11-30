@@ -7,6 +7,7 @@ import RichText from './RichText.vue'
 import { api, message } from '../lib/api'
 import { when } from '../lib/when'
 import { useRun } from '../lib/run'
+import { ask } from '../lib/ask'
 import { useWriting } from '../lib/writing'
 import { fromText, isEmpty, UPDATE_BYTES } from '../../shared/richtext'
 import type { Post, State } from '../../shared/types'
@@ -87,8 +88,8 @@ const savePost = () =>
     done()
     return r
   })
-const removePost = (p: Post) => {
-  if (confirm(`Delete "${p.title}"?`)) return run(() => api('DELETE', `/dm/posts/${p.id}`, props.token))
+const removePost = async (p: Post) => {
+  if (await ask(`Delete "${p.title}"?`, 'Delete')) return run(() => api('DELETE', `/dm/posts/${p.id}`, props.token))
 }
 </script>
 <template>

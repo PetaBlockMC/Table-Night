@@ -1,5 +1,6 @@
 import type { Context } from 'hono'
 import type { Campaign, Game, Marks, Post, Prefs, State, Status } from '../shared/types'
+import { themeOf } from '../shared/themes'
 import { parseDoc } from './docs'
 import { fail, getCampaign, type App, type MemberRow } from './http'
 import { readable } from './wiki'
@@ -39,6 +40,28 @@ export async function olderPosts(c: Context<App>, before: string): Promise<{ pos
   return toPosts(c, rows!.results)
 }
 
+interface Mine {
+  email: string | null
+  active: number
+  news: number
+  recovers: number
+  pending: string | null
+  wanted: number
+}
+/** Their address, and one that waits to be confirmed. */
+function address(m: Mine | undefined): State['subscription'] {
+  const pending = m?.pending ? mask(m.pending) : undefined
+  if (m?.active && m.email)
+    return {
+      email: mask(m.email),
+      active: true,
+      news: !!m.news,
+      recovers: !!m.recovers,
+      ...(pending && { pending }),
+    }
+  if (pending) return { email: pending, active: false, news: !!m!.wanted, recovers: false }
+  return m?.email ? { email: mask(m.email), active: false, news: !!m.news, recovers: false } : null
+}
 /** The text of updates only, unless their documents are asked for. */
 export async function loadState(c: Context<App>, docs = false): Promise<State> {
   const me = c.get('member'),
@@ -56,10 +79,15 @@ export async function loadState(c: Context<App>, docs = false): Promise<State> {
       'SELECT id, date, time, place, note FROM games WHERE campaign_id = ? AND date BETWEEN ? AND ? ORDER BY date',
     ).bind(k.id, ...year),
     postsQuery(c, k.id, docs),
-    c.env.DB.prepare('SELECT email, active FROM subscribers WHERE member_id = ?').bind(me.id),
-    c.env.DB.prepare('SELECT count(*) AS n FROM subscribers WHERE campaign_id = ? AND active = 1').bind(k.id),
+    c.env.DB.prepare(
+      `SELECT s.email, s.active, s.news, s.active AND s.email IS s.recover_email AS recovers, n.email AS pending, n.news AS wanted
+      FROM members m LEFT JOIN subscribers s ON s.member_id = m.id LEFT JOIN new_addresses n ON n.member_id = m.id WHERE m.id = ?`,
+    ).bind(me.id),
+    c.env.DB.prepare('SELECT count(*) AS n FROM subscribers WHERE campaign_id = ? AND active = 1 AND news = 1').bind(
+      k.id,
+    ),
   ])
-  const mine = sub?.results[0] as { email: string; active: number } | undefined
+  const mine = sub?.results[0] as Mine | undefined
   const availability: Record<string, Marks> = {}
   for (const r of (marks?.results ?? []) as { member_id: string; date: string; status: Status }[])
     (availability[r.member_id] ??= {})[r.date] = r.status
@@ -70,6 +98,7 @@ export async function loadState(c: Context<App>, docs = false): Promise<State> {
     openJoin: !!k.open_join,
     prefs: JSON.parse(k.prefs) as Prefs,
     info: k.info,
+    theme: themeOf(k.theme),
   }
   if (me.is_dm) campaign.joinCode = k.join_code
   const latest = await toPosts(c, posts?.results ?? [])
@@ -78,7 +107,7 @@ export async function loadState(c: Context<App>, docs = false): Promise<State> {
     posts: latest.posts,
     morePosts: latest.more,
     // Masked so a DM who reissues a player's link can't read their address.
-    subscription: mine ? { email: mask(mine.email), active: !!mine.active } : null,
+    subscription: address(mine),
     ...(me.via_email && { viaEmail: true }),
     ...(me.is_dm && { subscribers: (subs?.results[0] as { n: number } | undefined)?.n ?? 0 }),
     campaign,

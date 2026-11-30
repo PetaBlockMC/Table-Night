@@ -7,6 +7,7 @@ import { dm } from './routes/dm'
 import { member } from './routes/member'
 import { pictures } from './routes/pictures'
 import { talk } from './routes/talk'
+import { recover } from './routes/recover'
 import { open } from './routes/open'
 import { wiki, wikiDm } from './routes/wiki'
 
@@ -15,6 +16,11 @@ const app = new Hono<App>().basePath('/api')
 const small = bodyLimit({ maxSize: 96 * 1024 })
 // Uploads check their own, larger, size as they are read.
 app.use('*', (c, next) => (c.req.path === '/api/dm/images' && c.req.method === 'POST' ? next() : small(c, next)))
+// Read in full before the key is checked, so a request can't be held open until after its key is replaced.
+app.use('*', async (c, next) => {
+  if (!['GET', 'HEAD'].includes(c.req.method) && c.req.path !== '/api/dm/images') await c.req.text()
+  await next()
+})
 app.use('*', async (c, next) => {
   await next()
   if (c.res.status === 101) return // A WebSocket's answer can't be changed.
@@ -30,6 +36,7 @@ app.notFound((c) => c.json({ error: 'Not found.' }, 404))
 
 app.route('/', open)
 app.route('/', member)
+app.route('/recover', recover)
 app.route('/talk', talk)
 app.route('/wiki', wiki)
 app.route('/dm', dm)

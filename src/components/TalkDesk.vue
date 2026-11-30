@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { MAIN, MAX_ROOM_NAME, MAX_ROOMS } from '../../shared/talk'
+import { MAIN, MAX_ROOM_NAME, MAX_ROOMS, type FromClient } from '../../shared/talk'
 import type { Member } from '../../shared/types'
 import type { Talk } from '../lib/talk'
 /** The DM's controls: rooms, and who is where. */
@@ -25,11 +25,21 @@ const removing = ref('')
 function remove(room: string) {
   if (t.send({ t: 'remove', room })) removing.value = ''
 }
-function move(member: string, e: Event) {
-  const box = e.target as HTMLSelectElement
-  t.send({ t: 'move', member, room: box.value })
-  // The server decides; the list follows it.
-  box.value = placeOf(member)
+/** Rooms chosen but not yet moved to: going through the list with the keyboard must move nobody. */
+const chosen = ref<Record<string, string>>({})
+const target = (id: string) => {
+  const c = chosen.value[id]
+  return t.state.value.rooms.some((r) => r.id === c) ? c! : placeOf(id)
+}
+function move(member: string) {
+  if (t.send({ t: 'move', member, room: target(member) })) delete chosen.value[member]
+}
+/** Puts a switch back as it was. The server decides, and the switch follows it. */
+function ask(e: Event, m: (on: boolean) => FromClient) {
+  const box = e.target as HTMLInputElement,
+    on = box.checked
+  box.checked = !on
+  t.send(m(on))
 }
 const gather = () => t.send({ t: 'gather', room: t.view.value, members: players.value.map((m) => m.id) })
 const closing = ref(false)
@@ -49,12 +59,22 @@ function close() {
           ><select
             class="select w-auto max-w-[55%]"
             :aria-label="`Room for ${m.name}`"
-            :value="placeOf(m.id)"
+            :value="target(m.id)"
             :disabled="!t.online.value"
-            @change="move(m.id, $event)"
+            @change="chosen[m.id] = ($event.target as HTMLSelectElement).value"
           >
             <option v-for="r in t.state.value.rooms" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select>
+          <button
+            v-if="target(m.id) !== placeOf(m.id)"
+            type="button"
+            class="btn btn-primary btn-sm"
+            :aria-label="`Move ${m.name}`"
+            :disabled="!t.online.value"
+            @click="move(m.id)"
+          >
+            Move
+          </button>
         </li>
       </ul>
       <button
@@ -70,7 +90,7 @@ function close() {
           type="checkbox"
           class="toggle"
           :checked="!t.state.value.locked"
-          @change="t.send({ t: 'lock', on: !($event.target as HTMLInputElement).checked })"
+          @change="ask($event, (on) => ({ t: 'lock', on: !on }))"
         />
         Players can change rooms themselves</label
       >
@@ -91,7 +111,7 @@ function close() {
             <label v-if="r.id !== MAIN" class="flex items-center gap-3"
               ><input v-model="editing.open" type="checkbox" class="toggle" /> Open to everyone</label
             >
-            <p v-if="r.id !== MAIN && r.open && !editing.open" class="text-sm">Whoever is inside stays.</p>
+            <p v-if="r.id !== MAIN && r.open && !editing.open" class="text-sm">Only those inside stay.</p>
             <p v-if="r.id !== MAIN && !r.open && editing.open" class="text-sm">
               What was said in private stays with those who heard it.
             </p>
@@ -106,7 +126,7 @@ function close() {
                 ><b>{{ r.name }}</b> <span class="text-sm">{{ r.open ? 'Open' : 'Private' }}</span></span
               ><button
                 type="button"
-                class="btn btn-xs"
+                class="btn btn-sm"
                 :aria-label="`Edit ${r.name}`"
                 @click="editing = { id: r.id, name: r.name, open: r.open }"
               >
@@ -114,7 +134,7 @@ function close() {
               ><button
                 v-if="r.id !== MAIN"
                 type="button"
-                class="btn btn-xs btn-ghost text-error"
+                class="btn btn-sm btn-ghost text-error"
                 :aria-label="`Remove ${r.name}`"
                 @click="removing = r.id"
               >
@@ -137,9 +157,7 @@ function close() {
                   type="checkbox"
                   class="checkbox checkbox-sm"
                   :checked="r.guests?.includes(m.id)"
-                  @change="
-                    t.send({ t: 'guest', room: r.id, member: m.id, on: ($event.target as HTMLInputElement).checked })
-                  "
+                  @change="ask($event, (on) => ({ t: 'guest', room: r.id, member: m.id, on }))"
                 />{{ m.name }}</label
               >
             </div>

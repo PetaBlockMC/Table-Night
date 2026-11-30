@@ -1,4 +1,4 @@
-import { flushPromises, mount, shallowMount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fromText } from '../../shared/richtext'
 import type { WikiEntry, WikiPage } from '../../shared/types'
@@ -8,6 +8,7 @@ vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()
 const upload = vi.hoisted(() => vi.fn())
 vi.mock('../../src/lib/upload', async (original) => ({ ...(await original<object>()), uploadPicture: upload }))
 import { ApiError } from '../../src/lib/api'
+import { asking } from '../../src/lib/ask'
 import WikiTab from '../../src/components/WikiTab.vue'
 import UpdatesPanel from '../../src/components/UpdatesPanel.vue'
 import HomePanel from '../../src/components/HomePanel.vue'
@@ -59,6 +60,7 @@ beforeEach(() => {
     return {}
   })
 })
+enableAutoUnmount(afterEach)
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -401,15 +403,15 @@ describe('writing', () => {
     expect(shownText(w)).toEqual(fromText('Mine'))
   })
   it('asks before leaving unsaved writing for another page', async () => {
-    const ask = vi.fn(() => false)
-    vi.stubGlobal('confirm', ask)
     const w = await dm()
     await edit(w)
     await type(w, 'Mine')
     await w.get('[data-page=b]').trigger('click')
+    asking.value!.answer(false)
+    await flushPromises()
     expect(shownText(w)).toEqual(fromText('Mine'))
-    ask.mockReturnValue(true)
     await w.get('[data-page=b]').trigger('click')
+    asking.value!.answer(true)
     await flushPromises()
     expect(shown(w)).toBe('Title b')
     // Each page has its own draft, and so does a new one.

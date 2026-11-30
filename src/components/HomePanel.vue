@@ -6,7 +6,7 @@ import EmailSignup from './EmailSignup.vue'
 import RealmMap from './RealmMap.vue'
 import RemoveGame from './RemoveGame.vue'
 import { saveIcs } from '../lib/ics'
-import { monthArt } from '../lib/realm'
+import { monthArt } from '../lib/theme'
 import { useRun } from '../lib/run'
 import { api } from '../lib/api'
 import { MONTHS, WEEKDAYS_LONG, pretty, weekday } from '../../shared/dates'
@@ -225,6 +225,12 @@ const unmarked = computed(() => !Object.keys(props.state.availability[props.stat
     <div class="rock">
       <UpdatesPanel :state="state" :token="token" @refresh="emit('refresh')" @page="emit('page', $event)" />
     </div>
-    <EmailSignup class="w-full" :token="token" :subscription="state.subscription" @refresh="emit('refresh')" />
+    <EmailSignup
+      class="w-full"
+      :token="token"
+      :subscription="state.subscription"
+      :via-email="state.viaEmail"
+      @refresh="emit('refresh')"
+    />
   </div>
 </template>

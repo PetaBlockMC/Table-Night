@@ -6,7 +6,15 @@ const roomy = (namespace_id: string) => ({ namespace_id, simple: { limit: 1000, 
 export default defineConfig(async () => ({
   test: {
     projects: [
-      { plugins: [vue()], test: { name: 'client', include: ['test/client/**/*.test.ts'], environment: 'happy-dom' } },
+      {
+        plugins: [vue()],
+        test: {
+          name: 'client',
+          include: ['test/client/**/*.test.ts'],
+          environment: 'happy-dom',
+          css: { include: /themes|style/ },
+        },
+      },
       {
         plugins: [
           cloudflareTest({

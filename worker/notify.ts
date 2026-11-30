@@ -19,7 +19,7 @@ export async function notify(
 ): Promise<{ sent: number; failed: number; note?: string }> {
   const id = c.get('member').campaign_id
   const { results } = await c.env.DB.prepare(
-    'SELECT member_id, email, leave_key FROM subscribers WHERE campaign_id = ? AND active = 1',
+    'SELECT member_id, email, leave_key FROM subscribers WHERE campaign_id = ? AND active = 1 AND news = 1',
   )
     .bind(id)
     .all<{ member_id: string; email: string; leave_key: string }>()

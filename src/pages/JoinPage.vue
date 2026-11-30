@@ -1,19 +1,25 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import TurnstileBox from '../components/TurnstileBox.vue'
+import { setTheme, startTheme } from '../lib/theme'
+import type { Theme } from '../../shared/themes'
 import { api, message } from '../lib/api'
 const props = defineProps<{ token: string }>()
-const info = ref<{ name: string; year: number; open: boolean }>()
+const info = ref<{ name: string; year: number; open: boolean; theme: Theme }>()
 const name = ref(''),
   error = ref(''),
   busy = ref(false)
 const check = ref(''),
   widget = ref<InstanceType<typeof TurnstileBox>>()
+let gone = false
+onUnmounted(() => (gone = true))
 onMounted(async () => {
   try {
     info.value = await api('GET', '/join', props.token)
+    if (!gone) setTheme(info.value!.theme)
   } catch (e) {
     error.value = message(e)
+    if (!gone) startTheme(false)
   }
 })
 async function join() {

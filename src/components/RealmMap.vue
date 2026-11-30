@@ -3,10 +3,8 @@ import { computed, onMounted, ref } from 'vue'
 import { MAP_H, MAP_W, PLACES, onRoad, walked } from '../lib/realm'
 import { MONTHS, monthDates, pretty } from '../../shared/dates'
 import type { Game, Marks } from '../../shared/types'
-import map from '../art/map.webp'
 import mist from '../art/mist.webp'
-import compass from '../art/compass.webp'
-import seal from '../art/seal.webp'
+import { art } from '../lib/theme'
 const props = defineProps<{ year: number; today: string; marks: Marks; games: Game[]; selected?: string }>()
 const emit = defineEmits<{ month: [m: number]; pick: [date: string] }>()
 const pct = (v: number, of: number) => `${((v / of) * 100).toFixed(2)}%`
@@ -41,8 +39,8 @@ onMounted(() => {
       aria-label="The realm, scrolls sideways on small screens"
     >
       <div class="realm">
-        <img :src="map" alt="" :width="MAP_W" :height="MAP_H" class="block h-auto w-full" draggable="false" />
-        <img :src="compass" alt="" class="realm-compass" />
+        <img :src="art('map')" alt="" :width="MAP_W" :height="MAP_H" class="block h-auto w-full" draggable="false" />
+        <img :src="art('compass')" alt="" class="realm-compass" />
         <svg :viewBox="`0 0 ${MAP_W} ${MAP_H}`" class="absolute inset-0 h-full w-full" aria-hidden="true">
           <polyline v-if="here" class="trail" pathLength="1" :points="walked(here)" />
         </svg>
@@ -68,7 +66,7 @@ onMounted(() => {
         </button>
         <div
           v-if="here"
-          class="realm-party"
+          class="realm-party text-[var(--trail)]"
           :style="at(onRoad(here))"
           role="img"
           :aria-label="`The party is here: ${pretty(here)}`"
@@ -78,7 +76,7 @@ onMounted(() => {
             <path
               class="pennant"
               d="M9 5c10-5 15 5 27 0v20c-12 5-17-5-27 0z"
-              fill="#9b2231"
+              fill="currentColor"
               stroke="#2b1c12"
               stroke-width="2"
             />
@@ -96,7 +94,7 @@ onMounted(() => {
           :title="tell(g)"
           @click="emit('pick', g.date)"
         >
-          <img :src="seal" alt="" />
+          <img :src="art('seal')" alt="" />
         </button>
       </div>
     </div>

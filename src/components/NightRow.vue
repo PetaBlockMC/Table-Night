@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Night } from '../../shared/planner'
-import seal from '../art/seal.webp'
+import { art } from '../lib/theme'
 import { pretty } from '../../shared/dates'
 defineProps<{ night: Night; size: number; confirmed?: boolean }>()
 </script>
@@ -36,7 +36,7 @@ defineProps<{ night: Night; size: number; confirmed?: boolean }>()
       <p class="flex flex-wrap items-center gap-x-2 text-xl font-bold leading-tight">
         {{ pretty(night.date) }}
         <span v-if="confirmed" class="inline-flex items-center gap-1 text-base text-secondary"
-          ><img :src="seal" alt="" class="h-6 w-6" /> Confirmed</span
+          ><img :src="art('seal')" alt="" class="h-6 w-6" /> Confirmed</span
         >
       </p>
       <p class="leading-snug">

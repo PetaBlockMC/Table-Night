@@ -13,7 +13,8 @@ import RichEditor from '../../src/components/RichEditor.vue'
 import CampaignPage from '../../src/pages/CampaignPage.vue'
 import { clearDraft, draftKey, forgetOldDrafts, readDraft, writeDraft } from '../../src/lib/draft'
 import { extensions } from '../../src/lib/editor'
-import { mayLeave, trackUnsaved } from '../../src/lib/unsaved'
+import { asking } from '../../src/lib/ask'
+import { leave, trackUnsaved } from '../../src/lib/unsaved'
 import { mkState } from './fixtures'
 
 const editors: Editor[] = []
@@ -465,20 +466,20 @@ describe('leaving', () => {
     },
   })
   it('asks only when something is unsaved', () => {
-    const ask = vi.fn(() => false)
-    vi.stubGlobal('confirm', ask)
+    const go = vi.fn()
     const w = mount(Writer, { props: { dirty: false } })
-    expect(mayLeave()).toBe(true)
-    expect(ask).not.toHaveBeenCalled()
+    leave(go)
+    expect([go.mock.calls.length, asking.value]).toEqual([1, null])
     const d = mount(Writer, { props: { dirty: true } })
-    expect(mayLeave()).toBe(false)
+    leave(go)
+    expect(go).toHaveBeenCalledTimes(1)
+    asking.value!.answer(false)
     d.unmount()
-    expect(mayLeave()).toBe(true)
+    leave(go)
+    expect(go).toHaveBeenCalledTimes(2)
     w.unmount()
   })
   it('guards the tabs', async () => {
-    const ask = vi.fn(() => false)
-    vi.stubGlobal('confirm', ask)
     request.mockImplementation(async () => mkState())
     const d = mount(Writer, { props: { dirty: true } })
     const w = shallowMount(CampaignPage, { props: { token: 't' } })
@@ -486,14 +487,13 @@ describe('leaving', () => {
     const leaf = (name: string) => w.findAll('.leaf').find((b) => b.text() === name)!
     await leaf('My nights').trigger('click')
     expect(leaf('Home').classes()).toContain('on')
-    ask.mockReturnValue(true)
-    await leaf('My nights').trigger('click')
+    asking.value!.answer(true)
+    await flushPromises()
     expect(leaf('My nights').classes()).toContain('on')
     d.unmount()
     w.unmount()
   })
   it('guards the address', async () => {
-    vi.stubGlobal('confirm', () => false)
     const here = `#/me/${'a'.repeat(32)}`
     location.hash = here
     const w = shallowMount(App)

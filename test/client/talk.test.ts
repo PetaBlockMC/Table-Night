@@ -97,17 +97,49 @@ describe('the connection', () => {
     expect(now().protocols).toEqual(['table-talk', 'k'.repeat(32)])
     expect(now().url).not.toContain('kkkk')
   })
-  it('comes back after a drop, and keeps what was being said', () => {
+  it('sends the same message again after a drop, unless it was heard', () => {
     now().get(opened(), { t: 'log', room: 'main', messages: [] })
     talk.draft.value = 'hello'
     talk.say()
-    expect(talk.draft.value).toBe('')
+    const first = now().sent.at(-1) as { key: string }
     talk.draft.value = 'more'
     now().close(1006)
-    expect(talk.draft.value).toBe('hello\nmore')
-    expect(talk.error.value).toMatch('may not have been sent')
     vi.advanceTimersByTime(5000)
+    now().up()
+    now().get({ t: 'log', room: 'main', messages: [] }, opened())
+    expect(now().sent).toEqual([first])
+    // Lost again, but this time it had arrived.
+    now().close(1006)
+    vi.advanceTimersByTime(5000)
+    now().up()
+    now().get({ t: 'log', room: 'main', messages: [msg(1, 'main', { from: 'p', key: first.key })] }, opened())
+    expect(now().sent).toEqual([])
+    expect([talk.pending.value, talk.draft.value]).toEqual([undefined, 'more'])
+  })
+  it('tries again on a new connection when there is no answer', () => {
+    now().get(opened())
+    talk.draft.value = 'hello'
+    talk.say()
+    const first = now().sent.at(-1) as { key: string }
+    vi.advanceTimersByTime(20_000)
     expect(Socket.all).toHaveLength(2)
+    now().up()
+    now().get(opened())
+    expect(now().sent).toEqual([first])
+    now().get({ t: 'ok', key: first.key })
+    expect(talk.pending.value).toBeUndefined()
+  })
+  it('gives back what was being said when the chat closes, or the link ends', () => {
+    for (const end of [
+      () => now().get({ t: 'state', open: false, locked: false, rooms: [], room: null }),
+      () => now().close(4001),
+    ]) {
+      now().get(opened())
+      talk.draft.value = 'hello'
+      talk.say()
+      end()
+      expect([talk.pending.value, talk.draft.value]).toEqual([undefined, 'hello'])
+    }
   })
   it('stops when the link no longer works', () => {
     now().close(4001)
@@ -215,6 +247,7 @@ describe('screens', () => {
     talk.view.value = 'crypt'
     const w = mount(TalkDesk, { props: { talk, members } })
     await w.find('select').setValue('crypt')
+    await w.find('[aria-label="Move Pip"]').trigger('click')
     await w
       .findAll('button')
       .find((b) => b.text().startsWith('Bring everyone'))!
@@ -253,5 +286,75 @@ describe('screens', () => {
     await w.find('.talk-fold').trigger('click')
     expect(w.find('.talk-room').exists()).toBe(false)
     w.unmount()
+  })
+})
+
+describe('what a review found', () => {
+  const desk = () => mount(TalkDesk, { props: { talk, members } })
+  it('choosing a room moves nobody until Move is pressed', async () => {
+    now().get(asDm())
+    const w = desk()
+    expect(w.text()).not.toContain('Move')
+    await w.find('select').setValue('crypt')
+    expect(now().sent).toEqual([])
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Move')!
+      .trigger('click')
+    expect(now().sent).toEqual([{ t: 'move', member: 'p', room: 'crypt' }])
+    now().get(asDm({ places: { p: 'crypt' } }))
+    await nextTick()
+    expect((w.find('select').element as HTMLSelectElement).value).toBe('crypt')
+    expect(w.text()).not.toContain('Move')
+  })
+  it('switches show what the server says, not what was asked', async () => {
+    now().get(asDm())
+    const w = desk(),
+      box = w.find('[role=group] input').element as HTMLInputElement,
+      lock = w.find('.toggle').element as HTMLInputElement
+    now().close(1006)
+    for (const b of [box, lock]) {
+      b.checked = false
+      b.dispatchEvent(new Event('change'))
+    }
+    await nextTick()
+    expect([box.checked, lock.checked]).toEqual([true, true])
+    vi.advanceTimersByTime(5000)
+    now().up()
+    now().get(asDm({ locked: true, rooms: [room('main'), room('crypt', { open: false, guests: [] })] }))
+    await nextTick()
+    expect([box.checked, lock.checked]).toEqual([false, false])
+  })
+  it('each room has its own log, so a screen reader does not read it all out', async () => {
+    now().get(asDm())
+    const w = mount(TalkTab, { props: { talk, isDm: true, members, me: 'd' } }),
+      log = w.find('[role=log]').element
+    await w.findAll('.talk-door')[1]!.trigger('click')
+    expect(w.find('[role=log]').element).not.toBe(log)
+  })
+  it('someone new is asked about', async () => {
+    now().get(asDm())
+    const w = mount(TalkTab, { props: { talk, isDm: true, members, me: 'd' } })
+    now().get(asDm({ online: ['p', 'new'] }))
+    await nextTick()
+    now().get(asDm({ online: ['p', 'new'] }))
+    await nextTick()
+    expect(w.emitted('refresh')).toHaveLength(1)
+  })
+  it('a room that goes while being read leaves nothing unread behind', () => {
+    now().get(asDm(), { t: 'log', room: 'main', messages: [] }, { t: 'log', room: 'crypt', messages: [] })
+    talk.watch(true)
+    talk.look('crypt')
+    now().get({ t: 'msg', message: msg(1, 'main') })
+    expect(talk.total.value).toBe(1)
+    now().get(asDm({ rooms: [room('main', { guests: [] })] }))
+    expect(talk.total.value).toBe(0)
+  })
+  it('a letter being composed is not sent', async () => {
+    now().get(opened())
+    const w = mount(TalkTab, { props: { talk, isDm: false, members, me: 'p' } })
+    await w.find('textarea').setValue('に')
+    await w.find('textarea').trigger('keydown', { key: 'Enter', keyCode: 229 })
+    expect(now().sent).toEqual([])
   })
 })

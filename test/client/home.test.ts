@@ -14,6 +14,7 @@ const state: State = {
     year: 2027,
     openJoin: true,
     info: 'Bring dice',
+    theme: 'road',
     joinCode: 'j',
     prefs: { cadence: 'weekly', startDate: '2027-01-08', startFlex: 3, weekdays: [5], minPlayers: 0 },
   },

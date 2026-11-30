@@ -10,6 +10,8 @@ export interface MemberRow {
   name: string
   is_dm: number
   via_email?: number
+  /** Of the key they came with. */
+  token_hash: string
 }
 export interface CampaignRow {
   id: string
@@ -19,6 +21,7 @@ export interface CampaignRow {
   open_join: number
   prefs: string
   info: string
+  theme: string
 }
 export type App = { Bindings: Env; Variables: { member: MemberRow } }
 
@@ -87,6 +90,14 @@ export async function getCampaign(c: Context<App>, id: string): Promise<Campaign
   const row = await c.env.DB.prepare('SELECT * FROM campaigns WHERE id = ?').bind(id).first<CampaignRow>()
   return row ?? fail(404, 'This campaign no longer exists.')
 }
+export const keyOf = (v: unknown) =>
+  typeof v === 'string' && /^[\w-]{32}$/.test(v) ? v : fail(404, 'This email link is not valid.')
+export function emailOf(v: unknown): string {
+  const email = text(v, 'Your email', 254).toLowerCase()
+  if (!/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email))
+    fail(400, 'Enter a valid email address.')
+  return email
+}
 export const nameTaken = (e: unknown) => e instanceof Error && e.message.includes('UNIQUE')
 /** Inserts atomically so the cap and the open-join switch can't be raced. */
 export async function addMember(
@@ -117,6 +128,7 @@ export async function addMember(
   return token
 }
 
+export const NOT_VALID = 'This private link is not valid. Ask your DM for a new one.'
 /** Named on each route rather than applied by position, so an unknown path is a plain 404. */
 export const auth: MiddlewareHandler<App> = (c, next) => enter(c, next, bearer(c))
 /** Browsers can't send Authorization with a WebSocket, so its key comes as the second subprotocol. */
@@ -126,14 +138,14 @@ async function enter(c: Context<App>, next: Next, t: string | undefined) {
   const m = t
     ? await c.env.DB.prepare(
         // An emailed link acts as the player, never as the DM: emails get forwarded.
-        `SELECT id, campaign_id, name, is_dm, 0 AS via_email FROM members WHERE token_hash = ?1
-     UNION ALL SELECT m.id, m.campaign_id, m.name, 0, 1 FROM email_links e JOIN members m ON m.id = e.member_id
+        `SELECT id, campaign_id, name, is_dm, 0 AS via_email, token_hash FROM members WHERE token_hash = ?1
+     UNION ALL SELECT m.id, m.campaign_id, m.name, 0, 1, e.token_hash FROM email_links e JOIN members m ON m.id = e.member_id
      WHERE e.token_hash = ?1 AND e.expires > datetime('now') LIMIT 1`,
       )
         .bind(await hash(t))
         .first<MemberRow>()
     : null
-  if (!m) return fail(401, 'This private link is not valid. Ask your DM for a new one.')
+  if (!m) return fail(401, NOT_VALID)
   c.set('member', m)
   await next()
 }

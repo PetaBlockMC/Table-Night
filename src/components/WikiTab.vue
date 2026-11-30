@@ -3,11 +3,11 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import WikiEditor from './WikiEditor.vue'
 import WikiPage from './WikiPage.vue'
 import WikiSections from './WikiSections.vue'
-import compass from '../art/compass.webp'
+import { art } from '../lib/theme'
 import { api, message } from '../lib/api'
 import { refocusMove } from '../lib/focus'
 import { useRun } from '../lib/run'
-import { mayLeave } from '../lib/unsaved'
+import { leave } from '../lib/unsaved'
 import type { WikiEntry, WikiSection } from '../../shared/types'
 const props = defineProps<{
   token: string
@@ -51,19 +51,21 @@ onUnmounted(() => {
 const current = computed(() => props.pageId ?? (wide.value ? (all.value[0]?.id ?? null) : null))
 const chosen = ref(false)
 function choose(id: string) {
-  if ((mode.value === 'edit' ? id === current.value : !mode.value && id === props.pageId) || !mayLeave()) return
-  mode.value = null
-  chosen.value = true
-  emit('open', id)
+  if (mode.value === 'edit' ? id === current.value : !mode.value && id === props.pageId) return
+  leave(() => {
+    mode.value = null
+    chosen.value = true
+    emit('open', id)
+  })
 }
-async function back() {
-  if (!mayLeave()) return
-  mode.value = null
-  const from = current.value
-  emit('open', null)
-  await nextTick()
-  document.querySelector<HTMLElement>(`[data-page="${from}"]`)?.focus()
-}
+const back = () =>
+  leave(async () => {
+    mode.value = null
+    const from = current.value
+    emit('open', null)
+    await nextTick()
+    document.querySelector<HTMLElement>(`[data-page="${from}"]`)?.focus()
+  })
 const place = computed(() => {
   const pages = sections.value?.find((s) => s.pages.some((p) => p.id === current.value))?.pages ?? [],
     i = pages.findIndex((p) => p.id === current.value)
@@ -92,8 +94,7 @@ function pin() {
   if (props.pageId === null && current.value) emit('open', current.value)
 }
 function add() {
-  if (!mayLeave()) return
-  mode.value = 'add'
+  leave(() => (mode.value = 'add'))
 }
 function edit() {
   pin()
@@ -203,7 +204,7 @@ const listed = computed<{ id: string; name: string; pages: WikiEntry[] }[]>(() =
   <p v-else-if="!sections" class="on-art font-display text-3xl">Opening the book…</p>
   <div v-else-if="!sections.length && current === null && mode !== 'add'" class="rock mx-auto max-w-2xl">
     <section class="room flex flex-col items-center gap-4 p-8 text-center">
-      <img :src="compass" alt="" width="180" height="180" />
+      <img :src="art('compass')" alt="" width="180" height="180" />
       <h2 class="text-4xl">The wiki</h2>
       <template v-if="isDm">
         <p class="max-w-prose text-lg">

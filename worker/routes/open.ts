@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { themeOf } from '../../shared/themes'
 import {
   addMember,
   body,
@@ -6,6 +7,7 @@ import {
   hash,
   human,
   int,
+  keyOf,
   bearer,
   limit,
   newToken,
@@ -57,7 +59,7 @@ open.post('/campaigns', async (c) => {
 open.get('/join', async (c) => {
   await limit(c, c.env.READ_LIMIT)
   const k = await campaignByCode(c)
-  return c.json({ name: k.name, year: k.year, open: !!k.open_join })
+  return c.json({ name: k.name, year: k.year, open: !!k.open_join, theme: themeOf(k.theme) })
 })
 open.post('/join', async (c) => {
   await limit(c)
@@ -69,25 +71,40 @@ open.post('/join', async (c) => {
   return c.json({ token: await addMember(c, k.id, name, k.join_code) }, 201)
 })
 
-const keyOf = (v: unknown) =>
-  typeof v === 'string' && /^[\w-]{32}$/.test(v) ? v : fail(404, 'This email link is not valid.')
 // Both need a press or a mail provider's POST, so link scanners can't trigger them.
 open.post('/confirm', async (c) => {
   await limit(c)
-  const r = await c.env.DB.prepare(
+  const key = await hash(keyOf((await body(c)).key))
+  const [, fresh] = await c.env.DB.batch<{ news: number }>([
+    c.env.DB.prepare(
+      `INSERT INTO subscribers (member_id, campaign_id, email, active, leave_key, news, recover_email)
+      SELECT m.id, m.campaign_id, n.email, 1, ?2, n.news, n.email FROM new_addresses n JOIN members m ON m.id = n.member_id
+      WHERE n.key_hash = ?1 AND n.expires > datetime('now')
+      ON CONFLICT (member_id) DO UPDATE SET email = excluded.email, active = 1, confirm_hash = NULL, confirm_expires = NULL,
+        news = excluded.news, recover_email = excluded.recover_email,
+        leave_key = CASE WHEN subscribers.email = excluded.email THEN subscribers.leave_key ELSE excluded.leave_key END`,
+    ).bind(key, newToken()),
+    c.env.DB.prepare("DELETE FROM new_addresses WHERE key_hash = ? AND expires > datetime('now') RETURNING news").bind(
+      key,
+    ),
+  ])
+  if (fresh?.results[0]) return c.json({ ok: true, news: !!fresh.results[0].news, recovers: true })
+  // One emailed before addresses could recover games. It only ever asked about news.
+  const row = await c.env.DB.prepare(
     `UPDATE subscribers SET active = 1, confirm_hash = NULL, confirm_expires = NULL
-    WHERE confirm_hash = ? AND confirm_expires > datetime('now')`,
+    WHERE confirm_hash = ? AND confirm_expires > datetime('now') RETURNING news`,
   )
-    .bind(await hash(keyOf((await body(c)).key)))
-    .run()
-  if (!r.meta.changes)
-    fail(404, 'This link has expired or was already used. If you still want emails, sign up again from your game page.')
-  return c.json({ ok: true })
+    .bind(key)
+    .first<{ news: number }>()
+  if (!row)
+    return fail(404, 'This link has expired or was already used. If you still want it, try again from your game page.')
+  return c.json({ ok: true, news: !!row.news, recovers: false })
 })
 open.post('/unsubscribe', async (c) => {
   await limit(c, c.env.READ_LIMIT)
   const key = keyOf(c.req.query('key') ?? (await body(c)).key)
+  // These links get forwarded, so they only stop the news: the address may be its owner's way back in.
   // Already gone counts as success.
-  await c.env.DB.prepare('DELETE FROM subscribers WHERE leave_key = ?').bind(key).run()
+  await c.env.DB.prepare('UPDATE subscribers SET news = 0 WHERE leave_key = ?').bind(key).run()
   return c.json({ ok: true })
 })

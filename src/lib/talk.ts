@@ -11,7 +11,8 @@ import {
 } from '../../shared/talk'
 
 const CLOSED: TalkState = { t: 'state', open: false, locked: false, rooms: [], room: null }
-const REPLY = 10_000
+const REPLY = 10_000,
+  OFFLINE = 'Not connected. Trying again.'
 
 /** One live connection for the whole campaign page. Comes back by itself when the network does. */
 export function useTalk(token: string) {
@@ -29,10 +30,12 @@ export function useTalk(token: string) {
     moved = ref(''),
     draft = ref(''),
     /** The message waiting to be heard, kept in case it wasn't. */
-    pending = ref<{ key: string; text: string }>()
+    pending = ref<{ key: string; text: string; frame: FromClient }>()
   let ws: WebSocket | undefined,
     tries = 0,
     stopped = false,
+    /** Connected again with something still waiting. */
+    again = false,
     retry = 0,
     beat = 0,
     late = 0,
@@ -52,6 +55,11 @@ export function useTalk(token: string) {
     clearTimeout(waiting)
     pending.value = undefined
   }
+  /** No answer means a dead connection. It is sent again, as the same message, on the next one. */
+  function expect() {
+    clearTimeout(waiting)
+    waiting = setTimeout(hangUp, REPLY) as unknown as number
+  }
   /** Gives back what couldn't be said, ahead of anything typed since. */
   function unsaid(why: string) {
     clearTimeout(waiting)
@@ -68,12 +76,21 @@ export function useTalk(token: string) {
         for (const k of Object.keys(seen)) delete seen[k]
         view.value = MAIN
         moved.value = ''
-        if (was) pending.value = undefined
+        if (pending.value) unsaid('The chat was closed.')
+        else if (was) error.value = ''
       } else if (m.room) {
         view.value = m.room
         // Nothing from a room they have left stays behind.
         for (const k of Object.keys(logs)) if (k !== m.room) delete logs[k]
-      } else if (!m.rooms.some((r) => r.id === view.value)) view.value = MAIN
+      } else if (!m.rooms.some((r) => r.id === view.value)) {
+        view.value = MAIN
+        read()
+      }
+      if (again && pending.value && ws) {
+        ws.send(JSON.stringify(pending.value.frame))
+        expect()
+      }
+      again = false
     } else if (m.t === 'log') {
       logs[m.room] = m.messages
       for (const x of m.messages) heard(x.key)
@@ -90,7 +107,8 @@ export function useTalk(token: string) {
       view.value = m.room
       error.value = ''
       moved.value = m.by === 'dm' ? m.room : ''
-    } else if (m.t === 'no') {
+    } else if (m.t === 'ok') heard(m.key)
+    else if (m.t === 'no') {
       if (m.key && m.key === pending.value?.key) unsaid(m.error)
       else error.value = m.error
     }
@@ -105,7 +123,9 @@ export function useTalk(token: string) {
       opened = true
       tries = 0
       online.value = true
-      error.value = ''
+      again = true
+      // A message that couldn't be sent is back in the box, and stays explained.
+      if (error.value === OFFLINE) error.value = ''
     }
     s.onmessage = (e) => {
       if (s !== ws) return
@@ -118,8 +138,8 @@ export function useTalk(token: string) {
       online.value = false
       clearTimeout(late)
       clearTimeout(waiting)
-      if (pending.value) unsaid('The connection was lost. Your message may not have been sent.')
       if (e.code === GONE) {
+        if (pending.value) unsaid('Your message may not have been sent.')
         ended.value = true
         state.value = CLOSED
         return
@@ -131,7 +151,7 @@ export function useTalk(token: string) {
   }
   function send(m: FromClient): boolean {
     if (ws?.readyState !== WebSocket.OPEN) {
-      error.value = 'Not connected. Trying again.'
+      error.value = OFFLINE
       return false
     }
     error.value = ''
@@ -143,14 +163,12 @@ export function useTalk(token: string) {
     const text = draft.value.trim()
     if (!text || pending.value) return
     const key = crypto.randomUUID()
-    if (!send(everywhere ? { t: 'all', text, key } : { t: 'say', room: view.value, text, key })) return
+    const frame: FromClient = everywhere ? { t: 'all', text, key } : { t: 'say', room: view.value, text, key }
+    if (!send(frame)) return
     moved.value = ''
-    pending.value = { key, text }
+    pending.value = { key, text, frame }
     draft.value = ''
-    waiting = setTimeout(
-      () => unsaid('No answer from the server. Your message may not have been sent.'),
-      REPLY,
-    ) as unknown as number
+    expect()
   }
   function look(id: string) {
     if (state.value.room === null) view.value = id
@@ -162,12 +180,13 @@ export function useTalk(token: string) {
     watching.value += on ? 1 : -1
     read()
   }
+  const hangUp = () => ws?.close()
   // A dead connection can look alive for minutes, above all after a phone wakes up.
   function check() {
     if (ws?.readyState === WebSocket.OPEN) {
       ws.send('ping')
       clearTimeout(late)
-      late = setTimeout(() => ws?.close(), REPLY) as unknown as number
+      late = setTimeout(hangUp, REPLY) as unknown as number
     } else if (!ws) {
       tries = 0
       connect()

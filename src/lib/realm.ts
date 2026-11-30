@@ -137,6 +137,3 @@ export function walked(date: string): string {
   const part = Array.from({ length: 13 }, (_, i) => along(ROAD[m]!, (f * i) / 12))
   return [...ROAD.slice(0, m).flat(), ...part, [x, y]].map((p) => p.map(Math.round).join(',')).join(' ')
 }
-const art = import.meta.glob<string>('../art/m*.webp', { eager: true, query: '?url', import: 'default' })
-/** The oil painting for a month, 0 to 11. */
-export const monthArt = (m: number) => art[`../art/m${m + 1}.webp`]!

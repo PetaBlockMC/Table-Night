@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono'
 import { isDate, pretty } from '../../shared/dates'
 import { startInYear } from '../../shared/planner'
 import { isEmpty, UPDATE_BYTES, type Doc } from '../../shared/richtext'
+import { isTheme } from '../../shared/themes'
 import type { Prefs } from '../../shared/types'
 import { parseDoc, saveDoc } from '../docs'
 import {
@@ -35,13 +36,14 @@ dm.patch('/campaign', async (c) => {
   const name = b.name === undefined ? k.name : text(b.name, 'Campaign name', 60)
   const prefs = b.prefs === undefined ? k.prefs : JSON.stringify(parsePrefs(b.prefs, k.year))
   const info = b.info === undefined ? k.info : prose(b.info, 'Game info', 5000)
+  const theme = b.theme === undefined ? k.theme : isTheme(b.theme) ? b.theme : fail(400, 'Choose one of the themes.')
   const open = typeof b.openJoin === 'boolean' ? Number(b.openJoin) : k.open_join
   // With infoBase, save only if the info hasn't changed since it was read.
   const base = typeof b.infoBase === 'string' ? b.infoBase : null
   const r = await c.env.DB.prepare(
-    'UPDATE campaigns SET name = ?1, prefs = ?2, open_join = ?3, info = ?4 WHERE id = ?5 AND (?6 IS NULL OR info = ?6)',
+    'UPDATE campaigns SET name = ?1, prefs = ?2, open_join = ?3, info = ?4, theme = ?7 WHERE id = ?5 AND (?6 IS NULL OR info = ?6)',
   )
-    .bind(name, prefs, open, info, k.id, base)
+    .bind(name, prefs, open, info, k.id, base, theme)
     .run()
   if (!r.meta.changes) fail(409, 'The game info changed since this was written. Nothing was saved; ask again.')
   return c.json({ ok: true })
@@ -153,14 +155,26 @@ dm.post('/members', async (c) => {
   return c.json({ token: await addMember(c, c.get('member').campaign_id, name, null) }, 201)
 })
 dm.post('/members/:id/link', async (c) => {
-  const token = newToken()
-  const r = await c.env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ? AND campaign_id = ?')
-    .bind(await hash(token), c.req.param('id'), c.get('member').campaign_id)
-    .run()
-  if (!r.meta.changes) fail(404, 'That player is no longer in the party.')
-  // A new link shuts out every old one, including those in emails.
-  await c.env.DB.prepare('DELETE FROM email_links WHERE member_id = ?').bind(c.req.param('id')).run()
-  const id = c.req.param('id')
+  const token = newToken(),
+    fresh = await hash(token),
+    id = c.req.param('id')
+  // A new link shuts out every old one, including those in emails. The address goes too: whoever had the old link
+  // may have put in their own, and it would let them back in. All at once, or not at all.
+  const sweep = (table: 'email_links' | 'subscribers' | 'new_addresses') =>
+    c.env.DB.prepare(
+      `DELETE FROM ${table} WHERE member_id = ?1 AND EXISTS (SELECT 1 FROM members WHERE id = ?1 AND token_hash = ?2)`,
+    ).bind(id, fresh)
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare('UPDATE members SET token_hash = ? WHERE id = ? AND campaign_id = ?').bind(
+      fresh,
+      id,
+      c.get('member').campaign_id,
+    ),
+    sweep('email_links'),
+    sweep('subscribers'),
+    sweep('new_addresses'),
+  ])
+  if (!r!.meta.changes) fail(404, 'That player is no longer in the party.')
   await tellTalk(c.env, c.get('member').campaign_id, (t) => t.expel(id, false))
   return c.json({ token })
 })
