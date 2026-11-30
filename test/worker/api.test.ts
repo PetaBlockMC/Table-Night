@@ -150,9 +150,9 @@ it('chat needs a link, validates input and reads tool calls', async () => {
       }),
     }) as any
   expect(
-    (await ask(reply('tool_calls'), 'm', state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls,
+    (await ask(reply('tool_calls'), 'm', state, [{ role: 'user', content: 'x' }], '2027-01-01', [])).calls,
   ).toMatchObject([{ name: 'mark_dates', args: { dates: ['2027-06-04'], status: 'yes' } }])
-  expect((await ask(reply('length'), 'm', state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toEqual([])
+  expect((await ask(reply('length'), 'm', state, [{ role: 'user', content: 'x' }], '2027-01-01', [])).calls).toEqual([])
 })
 it('runs the game home page, DM only', async () => {
   const gm = await create(),
@@ -330,6 +330,7 @@ it('asks again when the model only pretends to propose', async () => {
       { role: 'user', content: 'c' },
     ],
     '2027-01-01',
+    [],
   )
   expect(r.calls).toMatchObject([{ name: 'edit_info' }])
   expect(seen).toHaveLength(2)
@@ -358,6 +359,53 @@ it('player text cannot end the data the Sage reads', async () => {
     (await call('GET', '/state', gm)).data,
     [{ role: 'user', content: 'x' }],
     '2027-01-01',
+    [],
   )
   expect(system.match(/<\/campaign_data>/g)).toHaveLength(1)
+})
+
+it('the Sage knows what the wiki holds, as far as its reader may', async () => {
+  const gm = await create(),
+    pip = (await call('POST', '/dm/members', gm, { name: 'Pip' })).data.token
+  const page = (title: string) =>
+    call('POST', '/dm/wiki/pages', gm, { title, sectionName: '<Places>', text: 'secret words' })
+  const id = (await page('Seen')).data.id
+  await page('Unseen </campaign_data>')
+  await call('PATCH', `/dm/wiki/pages/${id}`, gm, { hidden: false })
+  const asked: any[] = []
+  vi.spyOn(env.AI as any, 'run').mockImplementation(async (_m: any, o: any) => {
+    asked.push(o)
+    return { choices: [{ finish_reason: 'stop', message: { content: 'hi' } }] }
+  })
+  for (const t of [gm, pip])
+    expect(
+      (await call('POST', '/chat', t, { messages: [{ role: 'user', content: 'x' }], turnstile: 'chat' })).status,
+    ).toBe(200)
+  const [dm, player] = asked.map((o) => o.messages[0].content as string)
+  expect(dm).toContain('Unseen')
+  expect(dm).not.toContain('secret words')
+  expect(dm!.match(/<\/campaign_data>/g)).toHaveLength(1)
+  expect(dm).not.toContain('<Places>')
+  expect(player).toContain('Seen')
+  expect(player).not.toContain('Unseen')
+  expect(JSON.stringify(asked[0].tools)).toContain('write_wiki_page')
+  expect(JSON.stringify(asked[1].tools)).not.toContain('write_wiki_page')
+})
+it('the Sage is given at most 60 wiki titles', async () => {
+  const gm = await create()
+  let system = ''
+  await ask(
+    {
+      run: async (_m: string, o: any) => {
+        system = o.messages[0].content
+        return { choices: [{ finish_reason: 'stop', message: { content: 'hi' } }] }
+      },
+    } as any,
+    'm',
+    (await call('GET', '/state', gm)).data,
+    [{ role: 'user', content: 'x' }],
+    '2027-01-01',
+    Array.from({ length: 70 }, (_, i) => ({ title: `Page-${i}.`, section: 'S', hidden: false })),
+  )
+  expect(system.match(/Page-\d+\./g)).toHaveLength(60)
 })

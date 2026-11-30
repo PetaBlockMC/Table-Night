@@ -111,6 +111,7 @@ it('the Sage cannot apply a blank update', async () => {
       games: [],
       info: null,
       post: { title: 'T', body: 'B' },
+      page: { title: 'P', section: 'S', text: 'W' },
       lines: [{ part: 'post', text: 'Post an update: T' }],
     },
   })

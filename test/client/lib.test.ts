@@ -129,6 +129,7 @@ describe('applying a proposal', () => {
     settings: { name: 'New' },
     info: null,
     post: { title: 'T', body: 'B' },
+    page: null,
     games: [{ date: '2027-02-05', remove: false, time: '', place: '', note: '' }],
     lines: [
       { part: 'settings', text: 's' },
@@ -152,6 +153,39 @@ describe('applying a proposal', () => {
     calls.length = 0
     expect(await saveProposal(p, o)).toBe('Emailed 1.')
     expect(calls).toEqual(['POST /dm/posts'])
+  })
+  it('adds a wiki page once', async () => {
+    const calls: unknown[][] = []
+    let down = true
+    const p = {
+      ...proposal(),
+      settings: {},
+      games: [],
+      post: null,
+      changes: { '2027-03-05': 'yes' as const },
+      page: { title: 'Barovia', section: 'Places', text: 'Fog.' },
+      lines: [{ part: 'page', text: 'w' }],
+    }
+    const o = {
+      token: 't',
+      notify: true,
+      prefs: { ...prefs, weekdays: [] },
+      request: (async (...a: unknown[]) => (calls.push(a), { id: 'n' })) as any,
+      mark: async () => {
+        if (down) throw new ApiError('down', 0)
+      },
+    }
+    await expect(saveProposal(p, o)).rejects.toThrow('down')
+    expect(p.lines).toMatchObject([{ done: true }])
+    down = false
+    expect(await saveProposal(p, o)).toBe('')
+    expect(calls).toEqual([['POST', '/dm/wiki/pages', 't', { title: 'Barovia', sectionName: 'Places', text: 'Fog.' }]])
+  })
+  it('needs a wiki page to have a title, section and text', () => {
+    const page = { title: 'T', section: 'S', text: 'B' }
+    expect(blocked({ ...proposal(), page })).toBe('')
+    for (const k of ['title', 'section', 'text'])
+      expect(blocked({ ...proposal(), page: { ...page, [k]: ' ' } })).toContain('wiki page')
   })
   it('needs the update to have a title and text', () => {
     expect(blocked(proposal())).toBe('')

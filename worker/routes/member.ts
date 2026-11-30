@@ -8,6 +8,7 @@ import { mailer } from '../mail'
 import { mailError } from '../notify'
 import { ALL_CHAT, ALL_EMAIL, LIMITS, refund, spend } from '../quota'
 import { loadState, olderPosts } from '../state'
+import { listWiki } from '../wiki'
 
 /** Anyone in a party, with their private link. */
 export const member = new Hono<App>()
@@ -102,6 +103,9 @@ member.post('/chat', auth, async (c) => {
   const today = isDate(b.today) && b.today >= addDays(utc, -1) && b.today <= addDays(utc, 1) ? b.today : utc
   await human(c, b.turnstile, 'chat')
   const state = await loadState(c)
+  const wiki = (await listWiki(c)).flatMap((x) =>
+    x.pages.map((p) => ({ title: p.title, section: x.name, hidden: p.hidden })),
+  )
   const charges = [
     { scope: state.campaign.id, max: LIMITS.chatPerCampaign },
     { scope: ALL_CHAT, max: LIMITS.chatPerSite },
@@ -114,7 +118,7 @@ member.post('/chat', auth, async (c) => {
     )
   let answer: Awaited<ReturnType<typeof ask>>
   try {
-    answer = await ask(c.env.AI, c.env.AI_MODEL, state, messages, today)
+    answer = await ask(c.env.AI, c.env.AI_MODEL, state, messages, today, wiki)
   } catch (e) {
     console.error(
       JSON.stringify({

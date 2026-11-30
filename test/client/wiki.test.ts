@@ -91,6 +91,13 @@ const button = (w: W, text: string) => w.findAll('button').find((b) => b.text() 
 const shown = (w: W) => w.find('article h2').exists() && w.get('article h2').text()
 
 describe('reading', () => {
+  it('looks again when the game changes elsewhere', async () => {
+    const w = await open({ isDm: true })
+    sections[0]!.pages.push(entry('z'))
+    await w.setProps({ changed: 1 } as any)
+    await flushPromises()
+    expect(w.find('[data-page=z]').exists()).toBe(true)
+  })
   it('lists sections and pages in order, and opens the first on a wide screen', async () => {
     const w = await open()
     expect(w.findAll('[aria-label="Wiki pages"] h3').map((h) => h.text())).toEqual(['Places', 'People'])

@@ -54,6 +54,12 @@ export async function saveProposal(
     p.post = null
     done('post')
   }
+  if (p.page) {
+    const { title, section, text } = p.page
+    await o.request('POST', '/dm/wiki/pages', o.token, { title, sectionName: section, text })
+    p.page = null
+    done('page')
+  }
   if (Object.keys(p.changes).length) {
     await o.mark(p.changes)
     done('nights')
@@ -62,4 +68,8 @@ export async function saveProposal(
 }
 /** Why a proposal can't be applied as it stands, or ''. */
 export const blocked = (p: Proposal) =>
-  p.post && !(p.post.title.trim() && p.post.body.trim()) ? 'The update needs a title and some text.' : ''
+  p.post && !(p.post.title.trim() && p.post.body.trim())
+    ? 'The update needs a title and some text.'
+    : p.page && !(p.page.title.trim() && p.page.section.trim() && p.page.text.trim())
+      ? 'The wiki page needs a title, a section and some text.'
+      : ''

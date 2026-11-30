@@ -168,6 +168,18 @@ async function accept(e: Entry) {
                   ><textarea v-model="e.proposal.post.body" maxlength="5000" rows="6" class="textarea mt-1 w-full" />
                 </label>
               </div>
+              <div v-if="e.proposal.page" class="mt-3 space-y-2">
+                <label class="block"
+                  ><span class="font-bold">Wiki page title</span
+                  ><input v-model="e.proposal.page.title" maxlength="80" class="input mt-1 w-full" /></label
+                ><label class="block"
+                  ><span class="font-bold">Section</span
+                  ><input v-model="e.proposal.page.section" maxlength="40" class="input mt-1 w-full" /></label
+                ><label class="block"
+                  ><span class="font-bold">Wiki page</span
+                  ><textarea v-model="e.proposal.page.text" maxlength="5000" rows="8" class="textarea mt-1 w-full" />
+                </label>
+              </div>
               <label v-if="e.proposal.info" class="mt-3 block"
                 ><span class="font-bold">Game info will read</span
                 ><textarea v-model="e.proposal.info.text" maxlength="5000" rows="8" class="textarea mt-1 w-full" />
@@ -225,7 +237,7 @@ async function accept(e: Entry) {
         <TurnstileBox ref="widget" v-model="check" action="chat" quiet class="mt-1" />
         <p class="mt-1 text-sm">
           <span v-if="!check && !busy" role="status">Checking you're not a mimic… </span>Answered by AI on Cloudflare,
-          using your message and the party's names and answers.
+          using your message and this game's names, answers, news and wiki titles.
         </p>
       </form>
     </section>

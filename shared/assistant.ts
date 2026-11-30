@@ -43,6 +43,8 @@ export interface Proposal {
   lines: Line[]
   games: GameChange[]
   post: { title: string; body: string } | null
+  /** A new wiki page, hidden until the DM shows it. */
+  page: { title: string; section: string; text: string } | null
   /** base is the text this was written against, so a newer edit is never overwritten. */
   info: { text: string; base: string } | null
 }
@@ -85,6 +87,7 @@ export function buildProposal(
   }
   const games = new Map<string, GameChange>()
   let post: Proposal['post'] = null,
+    page: Proposal['page'] = null,
     info: string | null = null
   const str = (v: unknown, max: number): string | null =>
     typeof v === 'string' && v.trim().length <= max ? v.replace(/\r\n?/g, '\n').trim() : null
@@ -267,6 +270,20 @@ export function buildProposal(
             `${had ? 'Update the game' : 'Schedule a game'}: ${[pretty(d) + (time ? ` at ${time}` : ''), place, note].filter(Boolean).join(', ')}`,
           )
         }
+      } else if (name === 'write_wiki_page') {
+        if (!o.isDm) {
+          problems.push('the wiki, which only the DM can write')
+          continue
+        }
+        const title = str(a.title, 80)?.replace(/\s+/g, ' '),
+          section = str(a.section, 40)?.replace(/\s+/g, ' '),
+          text = str(a.text, 5000)
+        if (!title || !section || !text) problems.push('a wiki page without a usable title, section and text')
+        else if (page) problems.push('a second wiki page; I can write one at a time')
+        else {
+          page = { title, section, text }
+          say('page', `New hidden wiki page: ${title}, in ${section}`)
+        }
       } else if (name === 'change_settings') {
         if (!o.isDm) {
           problems.push('campaign settings, which only the DM can change')
@@ -330,7 +347,7 @@ export function buildProposal(
   // Later calls can undo earlier ones; keep only real differences.
   for (const [d, s] of Object.entries(changes)) if ((o.marks[d] ?? null) === s) delete changes[d]
   const infoChange = info !== null && info !== o.info ? { text: info, base: o.info } : null
-  const any = Object.keys(changes).length || Object.keys(settings).length || games.size || post || infoChange
+  const any = Object.keys(changes).length || Object.keys(settings).length || games.size || post || page || infoChange
   return {
     proposal: any
       ? {
@@ -339,6 +356,7 @@ export function buildProposal(
           lines,
           games: [...games.values()].sort((x, y) => Number(y.remove) - Number(x.remove)),
           post,
+          page,
           info: infoChange,
         }
       : null,

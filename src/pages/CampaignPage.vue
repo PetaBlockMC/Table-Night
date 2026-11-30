@@ -142,6 +142,7 @@ const partyCell = (d: string): Cell => {
   }
 }
 // The chat never saves anything itself; this runs only when the person presses Apply.
+const applied = ref(0)
 async function applyProposal(p: Proposal, notify: boolean): Promise<string> {
   const s = state.value
   if (!s) return ''
@@ -158,6 +159,7 @@ async function applyProposal(p: Proposal, notify: boolean): Promise<string> {
       },
     })
   } finally {
+    applied.value++
     void refresh()
   }
 }
@@ -425,6 +427,7 @@ const url = computed(() => linkFor('me', props.token))
       :token="token"
       :is-dm="state.me.isDm"
       :page-id="wikiPage"
+      :changed="applied"
       @open="wikiPage = $event"
     />
     <PartyPanel

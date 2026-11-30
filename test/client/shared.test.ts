@@ -218,6 +218,35 @@ describe('assistant proposals', () => {
         .proposal!.games,
     ).toMatchObject([{ time: '20:00', place: 'Inn' }])
   })
+  it('drafts one new wiki page, for the DM only', () => {
+    const write = (args: object) => ({
+      name: 'write_wiki_page',
+      args: { title: 'Barovia', section: 'Places', text: 'Fog.', ...args },
+    })
+    const { proposal, accepted } = buildProposal([write({})], { ...o, isDm: true })
+    expect(proposal!.page).toEqual({ title: 'Barovia', section: 'Places', text: 'Fog.' })
+    expect(proposal!.lines).toEqual([{ part: 'page', text: 'New hidden wiki page: Barovia, in Places' }])
+    expect(accepted).toHaveLength(1)
+    expect(buildProposal([write({})], o)).toMatchObject({
+      proposal: null,
+      problems: ['the wiki, which only the DM can write'],
+    })
+    for (const bad of [
+      { title: 'x'.repeat(81) },
+      { title: ' ' },
+      { section: 'x'.repeat(41) },
+      { section: '' },
+      { text: '' },
+      { text: 'x'.repeat(5001) },
+    ])
+      expect(buildProposal([write(bad)], { ...o, isDm: true })).toMatchObject({
+        proposal: null,
+        problems: [expect.any(String)],
+      })
+    const two = buildProposal([write({}), write({ title: 'Vallaki' })], { ...o, isDm: true })
+    expect(two.proposal!.page!.title).toBe('Barovia')
+    expect(two.problems).toHaveLength(1)
+  })
   it('drops bad game page edits', () => {
     for (const c of [
       { name: 'schedule_game', args: { date: '2026-12-31' } },

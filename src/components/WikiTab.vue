@@ -9,7 +9,12 @@ import { refocusMove } from '../lib/focus'
 import { useRun } from '../lib/run'
 import { mayLeave } from '../lib/unsaved'
 import type { WikiEntry, WikiSection } from '../../shared/types'
-const props = defineProps<{ token: string; isDm: boolean; pageId: string | null }>()
+const props = defineProps<{
+  token: string
+  isDm: boolean
+  pageId: string | null
+  /** Counts changes made from the chat. */ changed?: number
+}>()
 const emit = defineEmits<{ open: [id: string | null] }>()
 
 const sections = ref<WikiSection[] | null>(null),
@@ -22,6 +27,7 @@ async function load() {
     error.value = message(e)
   }
 }
+watch(() => props.changed, load)
 const all = computed(() => sections.value?.flatMap((s) => s.pages) ?? [])
 
 // Wide screens show the list beside a page. Phones show one or the other.
