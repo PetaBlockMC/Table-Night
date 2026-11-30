@@ -91,25 +91,36 @@ function goodAttrs(n: Node): boolean {
 }
 
 /** The one check, run before every save. The message is for people. */
-export function checkDoc(v: unknown, maxBytes: number): { doc: Doc } | { error: string } {
+export const checkDoc = (v: unknown, maxBytes: number) =>
+  check(v, maxBytes, MAX_NODES, MAX_LEVELS, MAX_PICTURES, MAX_TEXT)
+/** Well formed, but perhaps too long to save: unsaved writing the editor can still open. */
+export const isDoc = (v: unknown): v is Doc => 'doc' in check(v, Infinity, Infinity, 100, Infinity, Infinity)
+function check(
+  v: unknown,
+  maxBytes: number,
+  maxNodes: number,
+  maxLevels: number,
+  maxPictures: number,
+  maxText: number,
+): { doc: Doc } | { error: string } {
   let nodes = 0,
     pictures = 0,
     problem = ''
   const visit = (n: unknown, holder: string, level: number): boolean => {
     if (!isNode(n) || typeof n.type !== 'string' || !HOLDS[holder]!.includes(n.type)) return false
-    if (++nodes > MAX_NODES) {
+    if (++nodes > maxNodes) {
       problem = 'This is too long. Split it up.'
       return false
     }
     if (n.type === 'text')
       return only(n, 'type', 'text', 'marks') && typeof n.text === 'string' && n.text !== '' && goodMarks(n.marks)
     if (n.type === 'hardBreak') return only(n, 'type', 'marks') && goodMarks(n.marks)
-    if (level > MAX_LEVELS) {
+    if (level > maxLevels) {
       problem = 'Lists and quotes are nested too deeply.'
       return false
     }
-    if (n.type === 'picture' && ++pictures > MAX_PICTURES) {
-      problem = `Use at most ${MAX_PICTURES} pictures.`
+    if (n.type === 'picture' && ++pictures > maxPictures) {
+      problem = `Use at most ${maxPictures} pictures.`
       return false
     }
     return only(n, 'type', 'attrs', 'content') && goodAttrs(n) && holds(n, n.type, level + 1)
@@ -125,7 +136,7 @@ export function checkDoc(v: unknown, maxBytes: number): { doc: Doc } | { error: 
   if (!isNode(v) || v.type !== 'doc' || !only(v, 'type', 'content') || !holds(v, 'doc', 1))
     return { error: problem || 'Part of this could not be read. Nothing was saved.' }
   const doc = v as unknown as Doc
-  if (toText(doc).length > MAX_TEXT) return { error: `Use at most ${MAX_TEXT.toLocaleString('en')} characters.` }
+  if (toText(doc).length > maxText) return { error: `Use at most ${maxText.toLocaleString('en')} characters.` }
   if (new TextEncoder().encode(JSON.stringify(doc)).length > maxBytes)
     return { error: 'This is too long, counting its formatting. Split it up.' }
   return { doc }

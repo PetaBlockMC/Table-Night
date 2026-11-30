@@ -378,6 +378,18 @@ describe('writing', () => {
     pages.a!.cover = null
     expect(button(w, 'Remove cover')).toBeUndefined()
   })
+  it('takes no more writing while it saves', async () => {
+    const w = await dm()
+    await edit(w)
+    let finish!: (r: object) => void
+    request.mockReturnValueOnce(new Promise((r) => (finish = r)))
+    await w.get('form').trigger('submit')
+    expect(w.get('form > div').element.hasAttribute('inert')).toBe(true)
+    expect(button(w, 'Cancel').attributes('disabled')).toBeDefined()
+    finish({ version: 4 })
+    await flushPromises()
+    expect(w.find('form').exists()).toBe(false)
+  })
   it('keeps the writing when the page changed meanwhile', async () => {
     const w = await dm()
     await edit(w)

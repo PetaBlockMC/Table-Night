@@ -103,60 +103,63 @@ function removeCover() {
       <button type="button" class="btn btn-ghost mt-3" @click="cancel">Cancel</button>
     </template>
     <form v-else class="space-y-4" @submit.prevent="save">
-      <label class="block"
-        ><span class="font-bold">Title</span
-        ><input v-model="form.title" name="title" required maxlength="80" class="input mt-1 w-full"
-      /></label>
-      <label v-if="!id && sections.length" class="block"
-        ><span class="font-bold">Section</span
-        ><select v-model="form.extra!.section" name="section" class="select mt-1 w-full">
-          <option v-for="s in sections" :key="s.id" :value="s.id">{{ s.name }}</option>
-        </select></label
-      >
-      <div class="cover-edit space-y-2">
-        <p class="font-bold">Cover picture (optional)</p>
-        <template v-if="form.extra!.cover">
-          <img :src="`/i/${form.extra!.cover}`" alt="" class="max-h-48 max-w-full" />
-          <label class="block"
-            ><span>What it shows, for people who can't see it</span
-            ><input v-model="form.extra!.alt" name="cover-alt" :maxlength="MAX_CAPTION" class="input mt-1 w-full"
-          /></label>
-          <p class="text-sm">Anyone with a picture's address can see it.</p>
-        </template>
-        <progress
-          v-if="share !== null"
-          class="progress w-full max-w-xs"
-          :value="share"
-          max="1"
-          aria-label="Uploading the cover"
-        />
-        <p v-else class="flex flex-wrap gap-2">
-          <button type="button" class="btn btn-sm" @click="pickCover">
-            {{ form.extra!.cover ? 'Change cover' : 'Add a cover' }}</button><button
-            v-if="form.extra!.cover"
-            type="button"
-            class="btn btn-sm btn-ghost"
-            @click="removeCover"
-          >
-            Remove cover
-          </button>
-        </p>
-        <p v-if="coverError" role="alert" class="font-bold text-error">{{ coverError }}</p>
-        <input
-          ref="picker"
-          type="file"
-          hidden
-          :accept="PICTURE_TYPES.join(',')"
-          aria-label="Choose a cover picture"
-          @change="choose"
-        />
+      <div class="space-y-3" :inert="busy">
+        <label class="block"
+          ><span class="font-bold">Title</span
+          ><input v-model="form.title" name="title" required maxlength="80" class="input mt-1 w-full"
+        /></label>
+        <label v-if="!id && sections.length" class="block"
+          ><span class="font-bold">Section</span
+          ><select v-model="form.extra!.section" name="section" class="select mt-1 w-full">
+            <option v-for="s in sections" :key="s.id" :value="s.id">{{ s.name }}</option>
+          </select></label
+        >
+        <div class="cover-edit space-y-2">
+          <p class="font-bold">Cover picture (optional)</p>
+          <template v-if="form.extra!.cover">
+            <img :src="`/i/${form.extra!.cover}`" alt="" class="max-h-48 max-w-full" />
+            <label class="block"
+              ><span>What it shows, for people who can't see it</span
+              ><input v-model="form.extra!.alt" name="cover-alt" :maxlength="MAX_CAPTION" class="input mt-1 w-full"
+            /></label>
+            <p class="text-sm">Anyone with a picture's address can see it.</p>
+          </template>
+          <progress
+            v-if="share !== null"
+            class="progress w-full max-w-xs"
+            :value="share"
+            max="1"
+            aria-label="Uploading the cover"
+          />
+          <p v-else class="flex flex-wrap gap-2">
+            <button type="button" class="btn btn-sm" @click="pickCover">
+              {{ form.extra!.cover ? 'Change cover' : 'Add a cover' }}</button><button
+              v-if="form.extra!.cover"
+              type="button"
+              class="btn btn-sm btn-ghost"
+              @click="removeCover"
+            >
+              Remove cover
+            </button>
+          </p>
+          <p v-if="coverError" role="alert" class="font-bold text-error">{{ coverError }}</p>
+          <input
+            ref="picker"
+            type="file"
+            hidden
+            :accept="PICTURE_TYPES.join(',')"
+            aria-label="Choose a cover picture"
+            @change="choose"
+          />
+        </div>
+        <RichEditor v-model="form.doc" v-model:busy="uploading" :token="token" label="Page" :max-bytes="PAGE_BYTES" />
       </div>
-      <RichEditor v-model="form.doc" v-model:busy="uploading" :token="token" label="Page" :max-bytes="PAGE_BYTES" />
       <p v-if="error" role="alert" class="font-bold text-error">{{ error }}</p>
       <div class="flex gap-2">
         <button class="btn btn-primary" :disabled="busy || uploading || share !== null">
           {{ uploading || share !== null ? 'Waiting for a picture…' : id ? 'Save page' : 'Add page' }}</button><button
           type="button"
+          :disabled="busy"
           class="btn btn-ghost"
           @click="cancel"
         >

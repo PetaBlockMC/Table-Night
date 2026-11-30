@@ -377,6 +377,24 @@ describe('pictures', () => {
 
 describe('drafts', () => {
   const draft = () => ({ title: 'T', doc: fromText('Words'), version: 3, at: Date.now() })
+  it('keeps drafts over a limit, so they can be shortened', () => {
+    const long = fromText('x'.repeat(25_000)),
+      many = { type: 'doc', content: Array.from({ length: 3000 }, () => ({ type: 'paragraph' })) } as Doc
+    const inner = (n: number): any => (n ? { type: 'blockquote', content: [inner(n - 1)] } : { type: 'paragraph' })
+    for (const doc of [long, many, { type: 'doc', content: [inner(12)] } as Doc]) {
+      expect(checkDoc(doc, PAGE_BYTES)).toHaveProperty('error')
+      writeDraft('draft:long', { title: '', doc, version: 0, at: Date.now() })
+      forgetOldDrafts()
+      expect(readDraft('draft:long')!.doc).toEqual(doc)
+    }
+    writeDraft('draft:long', {
+      title: '',
+      doc: { type: 'doc', content: [inner(5000)] } as Doc,
+      version: 0,
+      at: Date.now(),
+    })
+    expect(readDraft('draft:long')).toBeNull()
+  })
   it('round-trip, apart for each link and place', async () => {
     const key = await draftKey('secret-token', 'post:1')
     expect(key).toMatch(/^draft:[0-9a-f]{64}$/)

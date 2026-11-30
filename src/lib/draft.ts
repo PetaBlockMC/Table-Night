@@ -1,4 +1,4 @@
-import { checkDoc, PAGE_BYTES, type Doc } from '../../shared/richtext'
+import { isDoc, type Doc } from '../../shared/richtext'
 
 /** Writing kept on this device until it is saved, because phones drop background tabs without asking. */
 export interface Draft {
@@ -19,11 +19,7 @@ export async function draftKey(token: string, place: string): Promise<string> {
 export function readDraft(key: string): Draft | null {
   try {
     const d = JSON.parse(localStorage.getItem(key) ?? 'null') as Draft | null
-    return d &&
-      typeof d.title === 'string' &&
-      Number.isInteger(d.version) &&
-      Date.now() - d.at <= KEEP &&
-      'doc' in checkDoc(d.doc, PAGE_BYTES)
+    return d && typeof d.title === 'string' && Number.isInteger(d.version) && Date.now() - d.at <= KEEP && isDoc(d.doc)
       ? d
       : null
   } catch {

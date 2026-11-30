@@ -172,6 +172,20 @@ describe('drafts', () => {
   })
 })
 
+it('takes no more writing while it saves', async () => {
+  const w = open([post('1')])
+  await press(w, 'Edit')
+  await type(w, 'Mine')
+  let finish!: (r: object) => void
+  request.mockReturnValueOnce(new Promise((r) => (finish = r)))
+  await w.get('form').trigger('submit')
+  expect(w.get('form > div').element.hasAttribute('inert')).toBe(true)
+  expect(button(w, 'Cancel').attributes('disabled')).toBeDefined()
+  finish({})
+  await flushPromises()
+  expect(w.find('form').exists()).toBe(false)
+})
+
 describe('older updates', () => {
   const page = (from: number) => Array.from({ length: 10 }, (_, i) => post(String(from + i)))
   it('load ten at a time', async () => {
