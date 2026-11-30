@@ -143,6 +143,14 @@ it('email signup needs a link, Turnstile and confirmation, and can be left', asy
   expect(JSON.stringify(g)).not.toContain('x.test')
   expect((await call('PUT', '/dm/games/2027-02-05', gm, { notify: true })).data).toEqual({ sent: 1, failed: 0 })
   expect((await call('DELETE', '/dm/games/2027-02-05?notify=1', gm)).data.sent).toBe(1)
+  // with an earlier game booked, announcing a later one asks about the game after it
+  await call('PUT', '/dm/games/2027-01-08', gm, {})
+  await call('PUT', '/availability', p, { changes: { '2027-01-22': 'yes' } })
+  const before = sent.length
+  await call('PUT', '/dm/games/2027-01-22', gm, { notify: true })
+  expect(sent[before]!.text).not.toMatch(/following game is (likely around )?Fri, Jan 22/)
+  expect(sent[before]!.text).toMatch(/following game is likely around .*Please update your availability/)
+  for (const d of ['2027-01-08', '2027-01-22']) await call('DELETE', `/dm/games/${d}`, gm)
   // the emailed link is personal, lets them answer, and names the game and campaign
   expect(sent[1]!.text).toContain('Strahd\n')
   expect(sent[1]!.text).toMatch(/following game is likely around .*Please update your availability/)

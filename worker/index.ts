@@ -236,14 +236,14 @@ app.delete('/subscribe', async (c) => {
 const mailError = (e: unknown) => e instanceof Error && 'code' in e ? String(e.code) : 'unknown'
 
 /** Emails each confirmed subscriber separately, so nobody sees another address. */
-async function notify(c: Context<App>, campaign: string, subject: string, message: string): Promise<{ sent: number; failed: number; note?: string }> {
+async function notify(c: Context<App>, campaign: string, subject: string, message: string, about?: string): Promise<{ sent: number; failed: number; note?: string }> {
   const id = c.get('member').campaign_id
   const { results } = await c.env.DB.prepare('SELECT member_id, email, leave_key FROM subscribers WHERE campaign_id = ? AND active = 1').bind(id).all<{ member_id: string; email: string; leave_key: string }>()
   if (!results.length) return { sent: 0, failed: 0 }
   if (!await within(c, `news:${id}`, NEWS_PER_CAMPAIGN) || !await within(c, 'email:*', EMAILS_PER_SITE, results.length))
     return { sent: 0, failed: results.length, note: "Saved, but not emailed: today's email limit has been reached." }
   // State is read after the change being announced. The date is UTC, which is close enough for "which game is next".
-  const state = await loadState(c), today = new Date().toISOString().slice(0, 10), next = followingGame(state, today)
+  const state = await loadState(c), today = new Date().toISOString().slice(0, 10), next = followingGame(state, today, about)
   const done = await Promise.allSettled(results.map(async (r) => {
     const token = newToken()
     await c.env.DB.batch([
@@ -355,13 +355,13 @@ dm.put('/games/:date', async (c) => {
     ON CONFLICT (campaign_id, date) DO UPDATE SET time = ?4, place = ?5, note = ?6`).bind(crypto.randomUUID(), k.id, date, time, place, note).run()
   if (!r.meta.changes) fail(409, 'That is too many games.')
   const what = [`Game night: ${pretty(date)}, ${k.year}${time ? ` at ${time}` : ''}`, place && `Where: ${place}`, note].filter(Boolean).join('\n')
-  return c.json(b.notify === true ? await notify(c, k.name, `${k.name}: game on ${pretty(date)}`, `${what}`) : {})
+  return c.json(b.notify === true ? await notify(c, k.name, `${k.name}: game on ${pretty(date)}`, what, date) : {})
 })
 dm.delete('/games/:date', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id), date = c.req.param('date')
   const r = await c.env.DB.prepare('DELETE FROM games WHERE campaign_id = ? AND date = ?').bind(k.id, date).run()
   if (!r.meta.changes) fail(404, 'That game was already removed.')
-  return c.json(c.req.query('notify') === '1' ? await notify(c, k.name, `${k.name}: game on ${pretty(date)} is off`, `The game on ${pretty(date)}, ${k.year} has been cancelled.`) : {})
+  return c.json(c.req.query('notify') === '1' ? await notify(c, k.name, `${k.name}: game on ${pretty(date)} is off`, `The game on ${pretty(date)}, ${k.year} has been cancelled.`, date) : {})
 })
 dm.post('/posts', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id), b = await body(c)

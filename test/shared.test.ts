@@ -66,6 +66,12 @@ describe('planner', () => {
     s.games.push({ id: '2', date: '2027-01-30', time: '', place: '', note: '' })
     expect(followingGame(s, '2027-01-01')).toEqual({ date: '2027-01-30', confirmed: true })
     expect(followingGame(s, '2027-12-31')).toBeNull()
+    // an announced game is never its own following game, wherever it falls among the others
+    expect(followingGame(s, '2027-01-01', '2027-01-09')?.date).toBe('2027-01-30')
+    const after = followingGame(s, '2027-01-01', '2027-01-30')!
+    expect(after.confirmed).toBe(false); expect(after.date >= '2027-02-06').toBe(true)
+    s.games = []
+    expect(followingGame(s, '2027-01-01', '2027-01-08')?.date).toBe('2027-01-22') // cancelled
   })
   it('honours start flexibility', () => {
     const s = state({ startFlex: 0 }); all(s, '2027-01-09')
