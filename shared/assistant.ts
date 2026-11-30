@@ -30,7 +30,9 @@ export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks
       if (s) marks[d] = s; else delete marks[d]
     }
   }
-  for (const { name, args: a } of calls.slice(0, 10)) {
+  // Half a request is worse than none: refuse rather than silently dropping the tail.
+  if (calls.length > 20) return { proposal: null, problems: ['everything, because that was too many changes at once'] }
+  for (const { name, args: a } of calls) {
     if (name === 'mark_dates' || name === 'mark_pattern') {
       const st = a.status
       if (typeof st !== 'string' || !Object.hasOwn(STATUS, st)) { problems.push('an answer I did not recognise'); continue }
@@ -50,7 +52,7 @@ export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks
       const nth = ordinals.length ? list(ordinals.map((n) => ORD[n]!)) : 'every'
       const dayText = days.length === 7 ? 'day' : list([...days].sort().map((d) => WEEKDAYS_LONG[d]!))
       const when = months.length ? ` in ${list([...months].sort((x, y) => x - y).map((m) => MONTHS[m - 1]!))}` : ''
-      const span = a.from || a.to ? `, ${pretty(from)} to ${pretty(until)}` : ''
+      const span = from !== `${o.year}-01-01` || until !== `${o.year}-12-31` ? `, ${pretty(from)} to ${pretty(until)}` : ''
       take(plan(dates, () => to, marks, o.today, only), `${as}: ${mode === 'week' && ordinals.length ? `${dayText} in the ${nth} week of the month` : `${nth} ${dayText}`}${when}${span}`)
     } else if (name === 'mark_interval') {
       const st = a.status, until = a.to ?? `${o.year}-12-31`, every = a.every as number
@@ -58,7 +60,7 @@ export function buildProposal(calls: ToolCall[], o: { year: number; marks: Marks
       const to = st === 'clear' ? null : st as Status, dates: string[] = []
       for (let d = a.start; d <= until && d.startsWith(String(o.year)); d = addDays(d, every * 7)) dates.push(d)
       take(plan(dates, () => to, marks, o.today, a.only_blank === true && to !== null),
-        `${STATUS[st as keyof typeof STATUS]}: every ${every === 1 ? 'week' : every === 2 ? 'other week' : `${every} weeks`} from ${pretty(a.start)}${a.to ? ` to ${pretty(until)}` : ''}`)
+        `${STATUS[st as keyof typeof STATUS]}: every ${every === 1 ? 'week' : every === 2 ? 'other week' : `${every} weeks`} from ${pretty(a.start)}${until !== `${o.year}-12-31` ? ` to ${pretty(until)}` : ''}`)
     } else if (name === 'copy_week') {
       if (!isDate(a.source) || !a.source.startsWith(String(o.year)) || !Number.isInteger(a.every) || !inRange(1, 26)(a.every as number)) { problems.push('a week I could not read'); continue }
       take(copyWeek(o.year, a.source, a.every as number, marks, o.today, a.only_blank === true), `Copy the week of ${pretty(a.source)} every ${a.every === 1 ? 'week' : `${a.every} weeks`}`)

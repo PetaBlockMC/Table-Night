@@ -91,7 +91,7 @@ it('chat needs a link, validates input and reads tool calls', async () => {
     expect((await call('POST', '/chat', gm, { messages: [{ role: 'user', content: 'hi' }], turnstile })).status).toBe(403)
   expect(await (env as any).DB.prepare('SELECT count(*) n FROM chat_usage').first('n')).toBe(0)
   const state = (await call('GET', '/state', gm)).data
-  const reply = (finish_reason: string) => ({ run: async () => ({ choices: [{ finish_reason, message: { content: null, tool_calls: [{ function: { name: 'mark_dates', arguments: '{"dates":["2027-06-04"],"status":"yes"}' } }] } }] }) }) as any
-  expect((await ask(reply('tool_calls'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toEqual([{ name: 'mark_dates', args: { dates: ['2027-06-04'], status: 'yes' } }])
+  const reply = (finish_reason: string) => ({ run: async () => ({ choices: [{ finish_reason, message: { content: null, tool_calls: [{ function: { name: 'propose', arguments: '{"actions":[{"action":"mark_dates","dates":["2027-06-04"],"status":"yes"}]}' } }] } }] }) }) as any
+  expect((await ask(reply('tool_calls'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toMatchObject([{ name: 'mark_dates', args: { dates: ['2027-06-04'], status: 'yes' } }])
   expect((await ask(reply('length'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toEqual([])
 })

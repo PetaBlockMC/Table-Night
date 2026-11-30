@@ -80,6 +80,9 @@ describe('assistant proposals', () => {
       expect(r.proposal).toBeNull(); expect(r.problems).toHaveLength(1)
     }
   })
+  it('refuses an oversized request whole', () => {
+    expect(buildProposal(Array(21).fill({ name: 'mark_dates', args: { dates: ['2027-01-05'], status: 'yes' } }), o).proposal).toBeNull()
+  })
   it('marks every other week', () => {
     const { proposal } = buildProposal([{ name: 'mark_interval', args: { start: '2027-01-08', every: 2, to: '2027-02-10', status: 'yes' } }], o)
     expect(Object.keys(proposal!.changes)).toEqual(['2027-01-08', '2027-01-22', '2027-02-05'])
