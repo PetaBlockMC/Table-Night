@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
 import TurnstileBox from './TurnstileBox.vue'
+import sage from './art/sage.webp'
 import { api, message } from './lib/api'
 import { MAX_MESSAGE, type ChatMessage, type ChatReply, type Proposal, type ToolCall } from '../shared/assistant'
 const props = defineProps<{ token: string; isDm: boolean; today: string; beforeSend: () => Promise<void>; subscribers: number; apply: (p: Proposal, notify: boolean) => Promise<string> }>()
@@ -53,10 +54,10 @@ async function accept(e: Entry) {
 </script>
 <template>
   <div class="fixed inset-x-0 bottom-0 z-40 flex justify-end sm:right-6 sm:left-auto" @keydown.esc="open && toggle(false)">
-    <button v-if="!open" ref="tab" type="button" class="btn btn-primary mr-4 rounded-b-none px-5 text-base sm:mr-0" aria-expanded="false" @click="toggle(true)">
-      <img src="/d20.svg" alt="" class="h-5 w-5 rounded-full bg-white p-px"> Ask the Sage</button>
+    <button v-if="!open" ref="tab" type="button" class="sage-tab btn btn-primary mr-4 mb-4 h-auto rounded-full py-1.5 pl-3 pr-5 text-lg shadow-xl sm:mr-0" aria-expanded="false" @click="toggle(true)">
+      <img :src="sage" alt="" class="-ml-2 h-10 w-10 rounded-full"> <span><span class="word">Ask the </span>Sage</span></button>
     <section v-else role="dialog" aria-label="Chat with the Sage" class="room flex h-[min(34rem,85dvh)] w-full flex-col border-b-0 sm:w-[25rem]">
-      <header class="flex items-center justify-between bg-primary px-4 py-2 text-primary-content"><h2 class="text-2xl">The Sage</h2><button type="button" class="btn btn-sm border-current bg-transparent text-primary-content" @click="toggle(false)">Close</button></header>
+      <header class="flex items-center justify-between bg-primary px-4 py-2 text-primary-content"><div class="flex items-center gap-3"><img :src="sage" alt="" class="h-14 w-14 rounded-full border-2 border-current"><h2 class="text-3xl">The Sage</h2></div><button type="button" class="btn btn-sm border-current bg-transparent text-primary-content" @click="toggle(false)">Close</button></header>
       <div ref="scroller" class="flex-1 space-y-3 overflow-y-auto overscroll-contain p-4" role="log" aria-live="polite">
         <div v-if="!log.length" class="space-y-3"><p>Tell me when you're free{{ isDm ? ', or how the campaign should run' : '' }}. You'll see every change before it's saved.</p>
           <button v-for="i in IDEAS" :key="i" type="button" :disabled="!check" class="block w-full cursor-pointer border border-base-300 p-2 text-left hover:border-primary" @click="send(i)">{{ i }}</button></div>

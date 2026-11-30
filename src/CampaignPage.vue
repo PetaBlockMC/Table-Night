@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import YearMap, { type Cell } from './YearMap.vue'
 import PatternPanel from './PatternPanel.vue'
 import PartyPanel from './PartyPanel.vue'
@@ -7,6 +7,7 @@ import HomePanel from './HomePanel.vue'
 import NightRow from './NightRow.vue'
 import ChatTab from './ChatTab.vue'
 import CopyLink from './CopyLink.vue'
+import RealmMap from './RealmMap.vue'
 import { ApiError, api, linkFor, message } from './lib/api'
 import { MONTHS, monthDates, pretty, todayLocal } from '../shared/dates'
 import { bestNights, planSchedule, rateNight } from '../shared/planner'
@@ -85,6 +86,10 @@ const best = computed(() => state.value ? bestNights(state.value, today.value) :
 const schedule = computed(() => state.value ? planSchedule(state.value, today.value) : [])
 const chosen = computed(() => new Set(schedule.value.flatMap((x) => x.night ? [x.night.date] : [])))
 const confirmed = computed(() => new Set(state.value?.games.map((g) => g.date)))
+async function toMonth(m: number) {
+  tab.value = 'mine'; await nextTick()
+  document.getElementById(`month-${m}`)?.scrollIntoView({ block: 'center' })
+}
 const draftDate = ref('')
 function draftGame(d: string) { draftDate.value = d; tab.value = 'home' }
 const everyoneCount = computed(() => best.value.filter((n) => n.everyone).length)
@@ -139,27 +144,27 @@ const url = computed(() => linkFor('me', props.token))
 </script>
 <template>
   <main v-if="error" class="mx-auto max-w-xl px-4 py-24"><div class="rock"><div class="room p-6"><h1 class="text-4xl">The door won't open</h1><p class="my-4" role="alert">{{ error }}</p><button class="btn btn-primary" @click="load">Try again</button></div></div></main>
-  <p v-else-if="!state" class="p-10">Unrolling the map…</p>
-  <div v-else class="mx-auto max-w-7xl px-4 pb-28 pt-6">
-    <header class="flex flex-wrap items-end justify-between gap-3">
+  <p v-else-if="!state" class="on-art p-10 font-display text-4xl">Unrolling the map…</p>
+  <div v-else class="mx-auto max-w-7xl px-4 pb-[46vh] pt-6">
+    <header class="on-art flex min-h-[clamp(9rem,27vh,17rem)] flex-wrap content-end items-end justify-between gap-3">
       <div class="min-w-0">
         <form v-if="rename !== null" class="flex flex-wrap gap-2" @submit.prevent="saveName"><input v-model="rename" required maxlength="60" aria-label="Game name" class="input input-lg w-full max-w-md font-display text-3xl sm:w-96" @keydown.esc="rename = null"><button class="btn btn-primary btn-lg" :disabled="renaming">Save</button><button type="button" class="btn btn-ghost btn-lg" @click="rename = null">Cancel</button></form>
-        <div v-else class="flex flex-wrap items-end gap-3"><h1 class="text-5xl break-words">{{ state.campaign.name }}</h1><button v-if="state.me.isDm" class="btn btn-sm" @click="rename = state.campaign.name">Rename</button></div>
-        <p v-if="renameError" role="alert" class="font-bold text-error">{{ renameError }}</p><p class="mt-1">{{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}</p></div>
+        <div v-else class="flex flex-wrap items-end gap-3"><h1 class="min-w-0 text-5xl break-words sm:text-7xl">{{ state.campaign.name }}</h1><button v-if="state.me.isDm" class="btn btn-sm" @click="rename = state.campaign.name">Rename</button></div>
+        <p v-if="renameError" role="alert" class="font-bold text-error">{{ renameError }}</p><p class="mt-1 text-xl font-medium">{{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}</p></div>
       <button v-if="!state.viaEmail" class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">Save my private link</button>
     </header>
     <div v-if="showLink" class="room mt-4 max-w-2xl p-4"><p class="mb-2">This link is your key. Bookmark it to come back, and don't share it: anyone with it can change your answers.</p><CopyLink :url="url" label="Your private link" /></div>
 
-    <p v-if="state.viaEmail" class="mt-3">You opened this from an email link, which stops working after 60 days. Keep using your own saved link for the long term{{ state.members.find((m) => m.id === state!.me.id)?.isDm ? ', and to edit the game as DM' : '' }}.</p>
+    <p v-if="state.viaEmail" class="room mt-4 p-4">You opened this from an email link, which stops working after 60 days. Keep using your own saved link for the long term{{ state.members.find((m) => m.id === state!.me.id)?.isDm ? ', and to edit the game as DM' : '' }}.</p>
 
-    <nav class="tabs tabs-border mt-5 mb-5" aria-label="Views">
-      <button class="tab text-lg" :class="tab === 'home' && 'tab-active font-bold'" :aria-current="tab === 'home'" @click="tab = 'home'; load()">Home</button>
-      <button class="tab text-lg" :class="tab === 'mine' && 'tab-active font-bold'" :aria-current="tab === 'mine'" @click="tab = 'mine'">My nights</button>
-      <button class="tab text-lg" :class="tab === 'nights' && 'tab-active font-bold'" :aria-current="tab === 'nights'" @click="tab = 'nights'; load()">Game nights</button>
-      <button v-if="state.me.isDm" class="tab text-lg" :class="tab === 'party' && 'tab-active font-bold'" :aria-current="tab === 'party'" @click="tab = 'party'; load()">Party</button>
+    <nav class="leaves mt-5 mb-5" aria-label="Views">
+      <button class="leaf" :class="tab === 'home' && 'on'" :aria-current="tab === 'home'" @click="tab = 'home'; load()">Home</button>
+      <button class="leaf" :class="tab === 'mine' && 'on'" :aria-current="tab === 'mine'" @click="tab = 'mine'">My nights</button>
+      <button class="leaf" :class="tab === 'nights' && 'on'" :aria-current="tab === 'nights'" @click="tab = 'nights'; load()">Game nights</button>
+      <button v-if="state.me.isDm" class="leaf" :class="tab === 'party' && 'on'" :aria-current="tab === 'party'" @click="tab = 'party'; load()">Party</button>
     </nav>
 
-    <HomePanel v-if="tab === 'home'" :state="state" :token="token" :today="today" :draft-date="draftDate" @refresh="load" @mark="tab = 'mine'" @drafted="draftDate = ''" />
+    <HomePanel v-if="tab === 'home'" :state="state" :token="token" :today="today" :draft-date="draftDate" @refresh="load" @mark="tab = 'mine'" @drafted="draftDate = ''"><RealmMap class="order-2 lg:order-none" :year="state.campaign.year" :today="today" :marks="marks" :games="state.games" @month="toMonth" /></HomePanel>
 
     <template v-else-if="tab === 'mine'">
       <div class="room sticky top-2 z-20 mb-5 flex flex-wrap items-center gap-2 p-2">
@@ -169,7 +174,7 @@ const url = computed(() => linkFor('me', props.token))
         <button class="btn btn-ghost" :disabled="!undoStack.length" @click="undo">Undo</button>
         <span class="ml-auto px-2" role="status"><template v-if="save === 'failed'"><b class="text-error">Not saved. {{ saveError }}</b> <button class="btn btn-sm" @click="flush()">Retry</button></template><template v-else>{{ save === 'saving' ? 'Saving…' : 'Saved' }}</template></span>
       </div>
-      <p class="mb-4">Choose an answer, then tap nights or drag with a mouse. Blank means you haven't answered.</p>
+      <p class="room mb-5 px-4 py-2.5">Choose an answer, then tap nights or drag with a mouse. Blank means you haven't answered.</p>
       <PatternPanel v-if="showPattern" class="mb-5" :year="state.campaign.year" :marks="marks" :today="today" @apply="apply($event)" />
       <YearMap paint :year="state.campaign.year" :today="today" :cell="myCell" @pick="pick" @drag="drag">
         <template #month="{ month }"><button class="btn btn-xs btn-ghost" :disabled="brush === 'clear' && !monthHasMarks(month)" :aria-label="`${brush === 'clear' ? 'Erase' : 'Mark'} all of ${MONTHS[month]}${brush === 'clear' ? '' : ' ' + brush}`" @click="fillMonth(month)">{{ brush === 'clear' ? 'Erase all' : `All ${brush}` }}</button></template>
@@ -177,7 +182,7 @@ const url = computed(() => linkFor('me', props.token))
     </template>
 
     <template v-else-if="tab === 'nights'">
-      <p class="mb-4 text-xl">{{ everyoneCount ? `Everyone can play on ${everyoneCount} night${everyoneCount === 1 ? '' : 's'}.` : 'No night works for everyone yet.' }}<template v-if="waiting.length"> Waiting on {{ waiting.join(', ') }}.</template></p>
+      <p class="room mb-5 p-4 text-xl">{{ everyoneCount ? `Everyone can play on ${everyoneCount} night${everyoneCount === 1 ? '' : 's'}.` : 'No night works for everyone yet.' }}<template v-if="waiting.length"> Waiting on {{ waiting.join(', ') }}.</template></p>
       <div class="mb-6 grid items-start gap-5 lg:grid-cols-2">
         <div class="rock"><section class="room p-5"><h2 class="text-3xl">Suggested sessions</h2>
           <p class="mb-3">{{ CADENCES[state.campaign.prefs.cadence] }}, starting around {{ pretty(state.campaign.prefs.startDate) }}</p>
@@ -188,7 +193,7 @@ const url = computed(() => linkFor('me', props.token))
           <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="n in best.slice(0, limit)" :key="n.date" class="py-2"><NightRow :night="n" :size="state.members.length" :confirmed="confirmed.has(n.date)"><button v-if="state.me.isDm && !confirmed.has(n.date)" class="btn btn-sm" @click="draftGame(n.date)">Confirm</button></NightRow></li></ol>
           <button v-if="best.length > limit" class="btn btn-sm mt-3" @click="limit += 20">Show more</button></section></div>
       </div>
-      <div class="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2"><span class="flex items-center gap-2"><span class="cell full !w-9">8<i>{{ state.members.length }}</i></span>Everyone</span><span class="flex items-center gap-2"><span class="cell most !w-9">8</span>Enough to play</span><span class="flex items-center gap-2"><span class="cell chosen !w-9">8</span>Suggested session</span><span>The small number is how many can come.</span></div>
+      <div class="room mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 p-3"><span class="flex items-center gap-2"><span class="cell full !w-9">8<i>{{ state.members.length }}</i></span>Everyone</span><span class="flex items-center gap-2"><span class="cell most !w-9">8</span>Enough to play</span><span class="flex items-center gap-2"><span class="cell chosen !w-9">8</span>Suggested session</span><span>The small number is how many can come.</span></div>
       <div v-if="picked && rated[picked]" class="room sticky top-2 z-20 mb-4 flex items-center justify-between gap-3 p-3"><NightRow :night="rated[picked]!" :size="state.members.length" :confirmed="confirmed.has(picked)"><button v-if="state.me.isDm && !confirmed.has(picked)" class="btn btn-sm" @click="draftGame(picked)">Confirm</button></NightRow><button class="btn btn-sm" @click="picked = ''">Close</button></div>
       <YearMap :year="state.campaign.year" :today="today" :cell="partyCell" @pick="picked = $event" />
     </template>

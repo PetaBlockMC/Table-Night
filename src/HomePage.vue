@@ -2,7 +2,9 @@
 import { ref, watch } from 'vue'
 import PrefsFields from './PrefsFields.vue'
 import TurnstileBox from './TurnstileBox.vue'
+import mapArt from './art/map.webp'
 import { api, message } from './lib/api'
+import { still } from './lib/motion'
 import { todayLocal, addDays } from '../shared/dates'
 import type { Prefs } from '../shared/types'
 
@@ -16,6 +18,8 @@ const startFor = (y: number) => {
 const name = ref(''), dmName = ref(''), error = ref(''), busy = ref(false)
 const check = ref(''), widget = ref<InstanceType<typeof TurnstileBox>>()
 const prefs = ref<Prefs>({ cadence: 'biweekly', startDate: startFor(year.value), startFlex: 7, weekdays: [5, 6], minPlayers: 0 })
+const start = ref<HTMLElement>()
+function down() { start.value?.scrollIntoView({ behavior: still.value ? 'auto' : 'smooth' }); start.value?.querySelector('input')?.focus({ preventScroll: true }) }
 watch(year, (y) => { prefs.value.startDate = startFor(y) })
 async function create() {
   busy.value = true; error.value = ''
@@ -26,13 +30,20 @@ async function create() {
 }
 </script>
 <template>
-  <main class="mx-auto grid max-w-6xl items-start gap-8 px-4 py-8 lg:grid-cols-[1fr_30rem] lg:py-14">
-    <section>
-      <h1 class="text-6xl sm:text-7xl">Get the party<br>to the table</h1>
-      <p class="mt-4 max-w-md text-xl">Everyone marks their free nights for the year. Table Night finds the ones where you can actually play.</p>
-      <img src="/hero.webp" alt="" width="1200" height="670" class="hero-art mt-4 w-full">
-      <p class="mt-3 text-sm">No accounts or advertising trackers. Your private link is your only key, so save it. Creating or joining uses a Cloudflare bot check.</p>
+  <main>
+    <section class="on-art mx-auto flex min-h-[100svh] max-w-7xl flex-col items-start px-5 pt-8 pb-24 sm:pt-14 lg:px-10">
+      <p class="text-3xl font-display">Table Night</p>
+      <h1 class="mt-6 text-6xl sm:text-8xl">Get the party<br>to the table</h1>
+      <p class="mt-5 max-w-md text-xl">Everyone marks their free nights for the year. Table Night finds the ones where you can actually play.</p>
+      <a class="btn btn-primary btn-lg mt-7" href="#start" @click.prevent="down">Start a campaign calendar</a>
     </section>
+    <div ref="start" class="mx-auto grid max-w-7xl scroll-mt-6 items-start gap-8 px-4 pt-[18vh] pb-[46vh] lg:grid-cols-[1fr_30rem] lg:px-10">
+    <section class="rock"><div class="room">
+      <img :src="mapArt" alt="A hand-drawn map of a realm with twelve regions joined by one road" width="1376" height="768" loading="lazy" class="block h-auto w-full">
+      <div class="p-5 sm:p-6"><h2 class="text-3xl">One realm, twelve months</h2>
+      <p class="mt-2">Each month is a stretch of the road. Mark your nights and the mist lifts; confirmed games are sealed on the map.</p>
+      <p class="mt-3 text-sm">No accounts or advertising trackers. Your private link is your only key, so save it. Creating or joining uses a Cloudflare bot check.</p></div>
+    </div></section>
     <form class="rock" @submit.prevent="create"><div class="room space-y-4 p-5 sm:p-6">
       <h2 class="text-3xl">Start a campaign calendar</h2>
       <label class="block"><span class="font-bold">Campaign name</span><input v-model="name" required maxlength="60" autocomplete="off" class="input mt-1 w-full"></label>
@@ -45,5 +56,6 @@ async function create() {
       <p v-if="error" role="alert" class="font-bold text-error">{{ error }}</p>
       <button class="btn btn-primary btn-block btn-lg" :disabled="busy || !check">Create calendar</button>
     </div></form>
+    </div>
   </main>
 </template>

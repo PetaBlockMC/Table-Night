@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Night } from '../shared/planner'
+import seal from './art/seal.webp'
 import { pretty } from '../shared/dates'
 defineProps<{ night: Night; size: number; confirmed?: boolean }>()
 </script>
@@ -11,7 +12,7 @@ defineProps<{ night: Night; size: number; confirmed?: boolean }>()
       <text x="24" y="29" text-anchor="middle" font-size="14" font-weight="700" :class="night.everyone ? 'fill-success-content' : 'fill-base-content'">{{ night.yes.length + night.maybe.length }}</text>
     </svg>
     <div class="min-w-0">
-      <p class="text-xl font-bold leading-tight">{{ pretty(night.date) }} <span v-if="confirmed" class="badge badge-sm badge-neutral">Confirmed</span></p>
+      <p class="text-xl font-bold leading-tight">{{ pretty(night.date) }} <span v-if="confirmed" class="inline-flex items-center gap-1 text-base text-secondary"><img :src="seal" alt="" class="h-6 w-6"> Confirmed</span></p>
       <p class="leading-snug">{{ night.everyone ? 'Everyone' : `${night.yes.length + night.maybe.length} of ${size}` }}<template v-if="night.maybe.length">, maybe: {{ night.maybe.join(', ') }}</template><template v-if="night.no.length">. Out: {{ night.no.join(', ') }}</template><template v-if="night.blank.length">. No answer: {{ night.blank.join(', ') }}</template></p>
     </div>
     <div class="ml-auto shrink-0"><slot /></div>

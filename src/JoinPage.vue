@@ -16,6 +16,7 @@ async function join() {
 }
 </script>
 <template>
+  <div class="doors" :class="(info || error) && 'open'" aria-hidden="true"><i /><i /></div>
   <main class="mx-auto max-w-xl px-4 py-16"><div class="rock"><div class="room space-y-4 p-6">
     <template v-if="info">
       <p>You're invited to join</p>

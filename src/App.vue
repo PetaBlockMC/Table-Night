@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
+import PaintedScene from './PaintedScene.vue'
 import HomePage from './HomePage.vue'
 import JoinPage from './JoinPage.vue'
 import EmailLinkPage from './EmailLinkPage.vue'
@@ -13,6 +14,7 @@ onMounted(() => addEventListener('hashchange', onHash))
 onUnmounted(() => removeEventListener('hashchange', onHash))
 </script>
 <template>
+  <PaintedScene />
   <main v-if="bad" class="mx-auto max-w-xl px-4 py-24">
     <div class="rock"><div class="room p-6"><h1 class="text-4xl">This passage is a dead end</h1>
       <p class="my-4">The link looks incomplete. Copy the whole link and try again.</p><a class="btn btn-primary" href="/">Go to the start</a></div></div>
