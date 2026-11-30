@@ -1,4 +1,4 @@
-import type { Context, MiddlewareHandler } from 'hono'
+import type { Context, MiddlewareHandler, Next } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { isDate } from '../shared/dates'
 import { CADENCES, MAX_MEMBERS, MAX_MIN_PLAYERS, START_FLEX, type Prefs } from '../shared/types'
@@ -118,8 +118,11 @@ export async function addMember(
 }
 
 /** Named on each route rather than applied by position, so an unknown path is a plain 404. */
-export const auth: MiddlewareHandler<App> = async (c, next) => {
-  const t = bearer(c)
+export const auth: MiddlewareHandler<App> = (c, next) => enter(c, next, bearer(c))
+/** Browsers can't send Authorization with a WebSocket, so its key comes as the second subprotocol. */
+export const socketAuth: MiddlewareHandler<App> = (c, next) =>
+  enter(c, next, c.req.header('Sec-WebSocket-Protocol')?.match(/^table-talk, ?([\w-]{32})$/)?.[1])
+async function enter(c: Context<App>, next: Next, t: string | undefined) {
   const m = t
     ? await c.env.DB.prepare(
         // An emailed link acts as the player, never as the DM: emails get forwarded.

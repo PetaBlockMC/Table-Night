@@ -98,7 +98,8 @@ async function accept(e: Entry) {
 </script>
 <template>
   <div
-    class="fixed inset-x-0 bottom-0 z-40 flex justify-end sm:right-6 sm:left-auto"
+    class="fixed inset-x-0 z-40 flex justify-end sm:right-6 sm:left-auto"
+    :class="open ? 'bottom-0' : 'bottom-(--dock,0px)'"
     @keydown.esc="open && toggle(false)"
   >
     <button

@@ -6,6 +6,7 @@ import type { App } from './http'
 import { dm } from './routes/dm'
 import { member } from './routes/member'
 import { pictures } from './routes/pictures'
+import { talk } from './routes/talk'
 import { open } from './routes/open'
 import { wiki, wikiDm } from './routes/wiki'
 
@@ -16,6 +17,7 @@ const small = bodyLimit({ maxSize: 96 * 1024 })
 app.use('*', (c, next) => (c.req.path === '/api/dm/images' && c.req.method === 'POST' ? next() : small(c, next)))
 app.use('*', async (c, next) => {
   await next()
+  if (c.res.status === 101) return // A WebSocket's answer can't be changed.
   c.header('Cache-Control', 'no-store')
   c.header('X-Content-Type-Options', 'nosniff')
 })
@@ -28,10 +30,12 @@ app.notFound((c) => c.json({ error: 'Not found.' }, 404))
 
 app.route('/', open)
 app.route('/', member)
+app.route('/talk', talk)
 app.route('/wiki', wiki)
 app.route('/dm', dm)
 app.route('/dm/wiki', wikiDm)
 
+export { TableTalk } from './talk'
 export default {
   fetch: (request, env, ctx) =>
     (new URL(request.url).pathname.startsWith('/i/') ? pictures : app).fetch(request, env, ctx),

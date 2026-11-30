@@ -23,6 +23,7 @@ import {
 import { upload } from '../images'
 import { bucket } from '../pictureCleanup'
 import { notify } from '../notify'
+import { tellTalk } from '../talk'
 
 /** The DM's own link only: emailed links never reach these. */
 export const dm = new Hono<App>()
@@ -159,6 +160,8 @@ dm.post('/members/:id/link', async (c) => {
   if (!r.meta.changes) fail(404, 'That player is no longer in the party.')
   // A new link shuts out every old one, including those in emails.
   await c.env.DB.prepare('DELETE FROM email_links WHERE member_id = ?').bind(c.req.param('id')).run()
+  const id = c.req.param('id')
+  await tellTalk(c.env, c.get('member').campaign_id, (t) => t.expel(id, false))
   return c.json({ token })
 })
 dm.patch('/members/:id', async (c) => {
@@ -172,6 +175,8 @@ dm.patch('/members/:id', async (c) => {
     if (nameTaken(e)) fail(409, 'Someone in this party already uses that name.')
     throw e
   }
+  const id = c.req.param('id')
+  await tellTalk(c.env, c.get('member').campaign_id, (t) => t.rename(id, name))
   return c.json({ ok: true })
 })
 dm.delete('/members/:id', async (c) => {
@@ -180,6 +185,8 @@ dm.delete('/members/:id', async (c) => {
     .bind(c.req.param('id'), c.get('member').campaign_id)
     .run()
   if (!r.meta.changes) fail(404, 'That player is no longer in the party.')
+  const id = c.req.param('id')
+  await tellTalk(c.env, c.get('member').campaign_id, (t) => t.expel(id, true))
   return c.json({ ok: true })
 })
 /** Moves the whole party to another year. Nothing is deleted, so moving back shows the old year again. */
@@ -201,6 +208,7 @@ dm.delete('/campaign', async (c) => {
     .bind(id)
     .all<{ id: string }>()
   await c.env.DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(id).run()
+  await tellTalk(c.env, id, (t) => t.erase())
   // The nightly job finishes this if it fails.
   c.executionCtx.waitUntil(
     bucket

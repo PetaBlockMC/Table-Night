@@ -8,9 +8,12 @@ import NightRow from '../components/NightRow.vue'
 import ChatTab from '../components/ChatTab.vue'
 import WikiTab from '../components/WikiTab.vue'
 import CopyLink from '../components/CopyLink.vue'
+import TalkTab from '../components/TalkTab.vue'
+import TalkDock from '../components/TalkDock.vue'
 import GameInfo from '../components/GameInfo.vue'
 import { api, linkFor, message } from '../lib/api'
 import { useAvailability } from '../lib/availability'
+import { pinned, useTalk } from '../lib/talk'
 import { mayLeave, unsaved } from '../lib/unsaved'
 import { saveProposal } from '../lib/proposal'
 import { MONTHS, monthDates, pretty, todayLocal } from '../../shared/dates'
@@ -21,8 +24,9 @@ import { CADENCES, type Status } from '../../shared/types'
 
 const props = defineProps<{ token: string }>()
 const { state, error, save, saveError, undoStack, flush, apply, paint, undo, load } = useAvailability(props.token)
+const talk = useTalk(props.token)
 const today = ref(todayLocal())
-const tab = ref<'home' | 'mine' | 'nights' | 'wiki' | 'party'>('home')
+const tab = ref<'home' | 'mine' | 'nights' | 'wiki' | 'talk' | 'party'>('home')
 const brush = ref<Status | 'clear'>('yes'),
   showPattern = ref(false),
   showLink = ref(false),
@@ -102,6 +106,8 @@ async function toMonth(m: number) {
 function go(t: typeof tab.value): boolean {
   if (t !== tab.value && !mayLeave()) return false
   tab.value = t
+  // On a phone the row of tabs is wider than the screen.
+  void nextTick(() => document.querySelector('.leaf.on')?.scrollIntoView?.({ block: 'nearest', inline: 'center' }))
   return true
 }
 function show(t: typeof tab.value) {
@@ -254,6 +260,18 @@ const url = computed(() => linkFor('me', props.token))
       </button>
       <button class="leaf" :class="tab === 'wiki' && 'on'" :aria-current="tab === 'wiki'" @click="go('wiki')">
         Wiki
+      </button>
+      <button
+        v-if="state.me.isDm || talk.state.value.open || tab === 'talk'"
+        class="leaf"
+        :class="tab === 'talk' && 'on'"
+        :aria-current="tab === 'talk'"
+        @click="go('talk')"
+      >
+        Table talk
+        <span v-if="talk.total.value && tab !== 'talk'" class="new"
+          >{{ talk.total.value }}<span class="sr-only"> new</span></span
+        >
       </button>
       <button
         v-if="state.me.isDm"
@@ -430,6 +448,13 @@ const url = computed(() => linkFor('me', props.token))
       :changed="applied"
       @open="wikiPage = $event"
     />
+    <TalkTab
+      v-else-if="tab === 'talk'"
+      :talk="talk"
+      :is-dm="state.me.isDm"
+      :members="state.members"
+      :me="state.me.id"
+    />
     <PartyPanel
       v-else-if="tab === 'party' && state.me.isDm"
       :key="prefsKey"
@@ -439,6 +464,13 @@ const url = computed(() => linkFor('me', props.token))
       @refresh="refresh"
       @rekey="rekey"
       @deleted="deleted"
+    />
+    <TalkDock
+      v-if="pinned && talk.state.value.open"
+      :talk="talk"
+      :is-dm="state.me.isDm"
+      :on-tab="tab === 'talk'"
+      @full="go('talk')"
     />
     <ChatTab
       :token="token"

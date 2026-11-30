@@ -246,7 +246,7 @@ describe('in the campaign', () => {
   }
   it('has its tab between Game nights and Party, for everyone', async () => {
     const tabs = async (dm: boolean) => (await campaign(dm)).findAll('.leaf').map((b) => b.text())
-    expect(await tabs(true)).toEqual(['Home', 'My nights', 'Game nights', 'Wiki', 'Party'])
+    expect(await tabs(true)).toEqual(['Home', 'My nights', 'Game nights', 'Wiki', 'Table talk', 'Party'])
     expect(await tabs(false)).toEqual(['Home', 'My nights', 'Game nights', 'Wiki'])
   })
   it('opens from a link in an update, and remembers the page', async () => {

@@ -16,6 +16,9 @@
       "database_id": "9fd9edf7-dc32-4658-8c9b-1cdaee5150ce",
     },
   ],
+  // Live chat, one object for each campaign. See worker/talk.ts.
+  "durable_objects": { "bindings": [{ "name": "TALK", "class_name": "TableTalk" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TableTalk"] }],
   // Chat assistant. Runs on Cloudflare even in local development.
   "ai": { "binding": "AI", "remote": true },
   // Checks and re-encodes uploaded pictures, which are kept in the bucket. See worker/images.ts.
