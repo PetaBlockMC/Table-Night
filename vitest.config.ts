@@ -23,6 +23,7 @@ export default defineConfig(async () => ({
             miniflare: {
               bindings: {
                 TURNSTILE_SECRET: 'test-only',
+                PICTURE_SECRET: 'test-only-pictures',
                 TURNSTILE_HOSTNAMES: 'good.test',
                 PUBLIC_URL: 'https://good.test/',
                 TEST_MIGRATIONS: await readD1Migrations('./migrations'),

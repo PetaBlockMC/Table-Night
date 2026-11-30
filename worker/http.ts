@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler, Next } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { isDate } from '../shared/dates'
 import { CADENCES, MAX_MEMBERS, MAX_MIN_PLAYERS, START_FLEX, type Prefs } from '../shared/types'
+import { givePass } from './pass'
 import { verifyTurnstile } from './turnstile'
 
 export interface MemberRow {
@@ -130,7 +131,15 @@ export async function addMember(
 
 export const NOT_VALID = 'This private link is not valid. Ask your DM for a new one.'
 /** Named on each route rather than applied by position, so an unknown path is a plain 404. */
-export const auth: MiddlewareHandler<App> = (c, next) => enter(c, next, bearer(c))
+export const auth: MiddlewareHandler<App> = (c, next) =>
+  enter(
+    c,
+    async () => {
+      await givePass(c, c.get('member').campaign_id)
+      await next()
+    },
+    bearer(c),
+  )
 /** Browsers can't send Authorization with a WebSocket, so its key comes as the second subprotocol. */
 export const socketAuth: MiddlewareHandler<App> = (c, next) =>
   enter(c, next, c.req.header('Sec-WebSocket-Protocol')?.match(/^table-talk, ?([\w-]{32})$/)?.[1])

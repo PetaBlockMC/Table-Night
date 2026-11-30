@@ -1,8 +1,10 @@
 import { env, SELF } from 'cloudflare:test'
+import { Hono } from 'hono'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { bucket, dropUnused, markUsed } from '../../worker/pictureCleanup'
 import { bare, imager, isAnimated, sniff } from '../../worker/images'
-import { newToken } from '../../worker/http'
+import { newToken, type App } from '../../worker/http'
+import { givePass, hasPass } from '../../worker/pass'
 import { add, call, create, cron, DB, doc, emailLink, para, setup, state } from './helpers'
 import { animatedPng, ascii, chunk, join, sample, vp8x, webp, withChunk } from './samples'
 
@@ -213,21 +215,36 @@ describe('uploading', () => {
 })
 
 describe('serving', () => {
-  const get = (id: string, method = 'GET') => SELF.fetch(`http://x/i/${id}`, { method })
+  const get = (id: string, cookie = '', method = 'GET') =>
+    SELF.fetch(`http://x/i/${id}`, { method, headers: { Cookie: cookie } })
+  const pass = async (token: string, origin = 'http://x') => {
+    const r = await SELF.fetch(`${origin}/api/pass`, { headers: { Authorization: `Bearer ${token}` } })
+    await r.arrayBuffer()
+    return r.headers.get('set-cookie') ?? ''
+  }
+  const cookie = async (token: string) => (await pass(token)).split(';')[0]!
+  const picture = async (token: string): Promise<string> => (await post(token, await png())).data.id
+  const status = async (id: string, sent: string) => {
+    const r = await get(id, sent)
+    await r.arrayBuffer()
+    return r.status
+  }
   it('sends only the picture, locked down', async () => {
-    const { id } = (await post(await create(), await png())).data
-    const r = await get(id)
+    const gm = await create(),
+      id = await picture(gm),
+      ticket = await cookie(gm)
+    const r = await get(id, ticket)
     expect(r.status).toBe(200)
     expect(Object.fromEntries(r.headers)).toMatchObject({
       'content-type': 'image/webp',
       'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox",
       'cross-origin-resource-policy': 'same-origin',
-      'cache-control': 'private, max-age=3600',
+      'cache-control': 'no-store',
       'x-robots-tag': 'noindex',
     })
     expect(sniff(new Uint8Array(await r.arrayBuffer()))).toBe('image/webp')
-    const head = await get(id, 'HEAD')
+    const head = await get(id, ticket, 'HEAD')
     expect([head.status, head.headers.get('content-type'), (await head.arrayBuffer()).byteLength]).toEqual([
       200,
       'image/webp',
@@ -242,13 +259,88 @@ describe('serving', () => {
       expect([r.status, r.headers.get('cache-control')], id).toEqual([404, 'no-store'])
       await r.arrayBuffer()
     }
-    expect((await get(stray, 'POST')).status).toBe(404)
-    expect((await get(stray, 'DELETE')).status).toBe(404)
+    expect((await get(stray, '', 'POST')).status).toBe(404)
+    expect((await get(stray, '', 'DELETE')).status).toBe(404)
   })
   it('is gone at once when its row is', async () => {
-    const { id } = (await post(await create(), await png())).data
+    const gm = await create(),
+      id = await picture(gm),
+      ticket = await cookie(gm)
+    expect(await status(id, ticket)).toBe(200)
     await DB.prepare('DELETE FROM images WHERE id = ?').bind(id).run()
-    expect((await get(id)).status).toBe(404)
+    expect(await status(id, ticket)).toBe(404)
+  })
+  it('gives a pass to a valid key only', async () => {
+    const gm = await create(),
+      p = await add(gm, 'Pip')
+    for (const t of [gm, p, await emailLink(p)])
+      expect(await pass(t)).toMatch(
+        /^pictures_[\w-]+=\d+\.[\w-]{43}; Max-Age=3600; Path=\/i\/; HttpOnly; SameSite=Strict$/,
+      )
+    expect(await pass(gm, 'https://x')).toContain('; Secure')
+    expect(await pass(newToken())).toBe('')
+    const live = await SELF.fetch('http://x/api/talk', {
+      headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': `table-talk, ${gm}` },
+    })
+    expect([live.status, live.headers.get('set-cookie')]).toEqual([101, null])
+    live.webSocket!.accept()
+    live.webSocket!.close()
+  })
+  it('needs a pass', async () => {
+    const gm = await create(),
+      id = await picture(gm),
+      mine = await cookie(gm),
+      theirs = await cookie(await create())
+    expect(await status(id, mine)).toBe(200)
+    const [name, value] = mine.split('=') as [string, string],
+      [expiry, sig] = value.split('.') as [string, string]
+    const read = vi.spyOn(env.PICTURES, 'get')
+    for (const bad of [
+      '',
+      `${name}=${expiry}.${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`,
+      `${name}=${Number(expiry) + 1}.${sig}`,
+      theirs,
+      `${name}=${theirs.split('=')[1]}`,
+      `${name}=junk`,
+      `${name}=%`,
+      `${name}=${expiry}.a`,
+    ])
+      expect(await status(id, bad), bad).toBe(404)
+    expect(read).not.toHaveBeenCalled()
+    read.mockRestore()
+  })
+  it('lasts an hour', async () => {
+    const gm = await create(),
+      id = await picture(gm),
+      now = Math.ceil(Date.now() / 1000) * 1000,
+      clock = vi.spyOn(Date, 'now').mockReturnValue(now)
+    const ticket = await cookie(gm)
+    clock.mockReturnValue(now + 3599_000)
+    expect(await status(id, ticket)).toBe(200)
+    clock.mockReturnValue(now + 3601_000)
+    expect(await status(id, ticket)).toBe(404)
+    clock.mockRestore()
+  })
+  it('keeps campaigns apart', async () => {
+    const a = await create(),
+      b = await create()
+    const both = [await cookie(a), 'other=1', await cookie(b)].join('; ')
+    expect(await status(await picture(a), both)).toBe(200)
+    expect(await status(await picture(b), both)).toBe(200)
+  })
+  it('fails closed without its secret', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const app = new Hono<App>()
+    app.get('/give', async (c) => (await givePass(c, 'a'), c.text('ok')))
+    app.get('/has', async (c) => c.json(await hasPass(c, 'a')))
+    const good = { PICTURE_SECRET: 'x' } as Env,
+      none = { PICTURE_SECRET: '' } as Env
+    const r = await app.request('/give', {}, none)
+    expect([r.status, r.headers.get('set-cookie')]).toEqual([200, null])
+    const Cookie = (await app.request('/give', {}, good)).headers.get('set-cookie')!.split(';')[0]!
+    expect(await (await app.request('/has', { headers: { Cookie } }, good)).json()).toBe(true)
+    expect(await (await app.request('/has', { headers: { Cookie } }, none)).json()).toBe(false)
+    quiet.mockRestore()
   })
 })
 

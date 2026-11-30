@@ -47,7 +47,7 @@
   },
   // Nightly tidy-up, see worker/cleanup.ts.
   "triggers": { "crons": ["17 4 * * *"] },
-  "secrets": { "required": ["TURNSTILE_SECRET"] },
+  "secrets": { "required": ["TURNSTILE_SECRET", "PICTURE_SECRET"] },
   // Served from dnd.petablock.xyz, attached in the Cloudflare dashboard.
   "workers_dev": false,
   "preview_urls": false,

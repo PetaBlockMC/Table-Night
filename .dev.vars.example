@@ -2,3 +2,5 @@
 TURNSTILE_SECRET=1x0000000000000000000000000000000AA
 TURNSTILE_HOSTNAMES=example.com
 PUBLIC_URL=http://localhost:5173
+# Signs picture passes. Any long random value.
+PICTURE_SECRET=local-development-only

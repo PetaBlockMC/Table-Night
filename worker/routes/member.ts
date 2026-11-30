@@ -28,6 +28,8 @@ import { listWiki } from '../wiki'
 export const member = new Hono<App>()
 
 member.get('/state', auth, async (c) => c.json(await loadState(c, true)))
+/** Only for the picture pass that comes with every answer to a valid key. */
+member.get('/pass', auth, (c) => c.json({ ok: true }))
 member.get('/posts', auth, async (c) => c.json(await olderPosts(c, c.req.query('before') ?? '')))
 
 /** The address can bring its owner back in, so a link from an email, which may have been forwarded, can't touch it. */
