@@ -23,6 +23,7 @@
 	],
 	// Chat assistant. Runs on Cloudflare even in local development.
 	"ai": { "binding": "AI", "remote": true },
+	"send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@dnd.petablock.xyz"] }],
 	"ratelimits": [
 		{ "name": "CHAT_LIMIT", "namespace_id": "71002", "simple": { "limit": 8, "period": 60 } },
 		{
@@ -34,7 +35,7 @@
 			}
 		}
 	],
-	"vars": { "TURNSTILE_HOSTNAMES": "dnd.petablock.xyz" },
+	"vars": { "TURNSTILE_HOSTNAMES": "dnd.petablock.xyz", "PUBLIC_URL": "https://dnd.petablock.xyz" },
 	"secrets": { "required": ["TURNSTILE_SECRET"] },
 	// Served from dnd.petablock.xyz, attached in the Cloudflare dashboard.
 	"workers_dev": false,

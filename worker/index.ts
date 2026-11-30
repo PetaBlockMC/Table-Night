@@ -1,14 +1,15 @@
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
+import { mailer, type Mail } from './mail'
 import { verifyTurnstile } from './turnstile'
 import { ask } from './assistant'
 import { buildProposal, type ChatMessage, type ChatReply } from '../shared/assistant'
-import { addDays, isDate } from '../shared/dates'
-import { CADENCES, MAX_MEMBERS, type Campaign, type Marks, type Prefs, type State, type Status } from '../shared/types'
+import { addDays, isDate, pretty } from '../shared/dates'
+import { CADENCES, MAX_MEMBERS, type Campaign, type Game, type Marks, type Post, type Prefs, type State, type Status } from '../shared/types'
 
 interface MemberRow { id: string; campaign_id: string; name: string; is_dm: number }
-interface CampaignRow { id: string; name: string; year: number; join_code: string; open_join: number; prefs: string }
+interface CampaignRow { id: string; name: string; year: number; join_code: string; open_join: number; prefs: string; info: string }
 type App = { Bindings: Env; Variables: { member: MemberRow } }
 
 const fail = (status: 400 | 401 | 403 | 404 | 409 | 429, message: string): never => {
@@ -33,6 +34,11 @@ async function body(c: Context<App>): Promise<Record<string, unknown>> {
 function text(v: unknown, label: string, max: number): string {
   const s = typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : ''
   return s && s.length <= max ? s : fail(400, `${label} must be 1 to ${max} characters.`)
+}
+/** Longer text: keeps line breaks, may be empty. */
+function prose(v: unknown, label: string, max: number): string {
+  const s = v === undefined ? '' : typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : null
+  return s !== null && s.length <= max ? s : fail(400, `${label} must be at most ${max.toLocaleString('en')} characters.`)
 }
 const int = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi
 
@@ -125,6 +131,22 @@ app.post('/join', async (c) => {
   return c.json({ token: await addMember(c, k.id, name, k.join_code) }, 201)
 })
 
+const keyOf = (v: unknown) => typeof v === 'string' && /^[\w-]{32}$/.test(v) ? v : fail(404, 'This email link is not valid.')
+// Both need a press or a mail provider's POST, so link scanners can't trigger them.
+app.post('/confirm', async (c) => {
+  await limit(c)
+  const r = await c.env.DB.prepare(`UPDATE subscribers SET active = 1, confirm_hash = NULL, confirm_expires = NULL
+    WHERE confirm_hash = ? AND confirm_expires > datetime('now')`).bind(await hash(keyOf((await body(c)).key))).run()
+  if (!r.meta.changes) fail(404, 'This link has expired or was already used. If you still want emails, sign up again from your game page.')
+  return c.json({ ok: true })
+})
+app.post('/unsubscribe', async (c) => {
+  const key = keyOf(c.req.query('key') ?? (await body(c)).key)
+  // Already gone counts as success.
+  await c.env.DB.prepare('DELETE FROM subscribers WHERE leave_key = ?').bind(key).run()
+  return c.json({ ok: true })
+})
+
 // Everything below needs a private link.
 app.use('*', async (c, next) => {
   const t = bearer(c)
@@ -136,16 +158,25 @@ app.use('*', async (c, next) => {
 
 async function loadState(c: Context<App>): Promise<State> {
   const me = c.get('member'), k = await getCampaign(c, me.campaign_id)
-  const [members, marks] = await c.env.DB.batch([
+  const [members, marks, games, posts, sub, subs] = await c.env.DB.batch([
     c.env.DB.prepare('SELECT id, name, is_dm FROM members WHERE campaign_id = ? ORDER BY is_dm DESC, created_at, name').bind(k.id),
     c.env.DB.prepare('SELECT a.member_id, a.date, a.status FROM availability a JOIN members m ON m.id = a.member_id WHERE m.campaign_id = ?').bind(k.id),
+    c.env.DB.prepare('SELECT id, date, time, place, note FROM games WHERE campaign_id = ? ORDER BY date').bind(k.id),
+    c.env.DB.prepare('SELECT id, title, body, created_at AS createdAt FROM posts WHERE campaign_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50').bind(k.id),
+    c.env.DB.prepare('SELECT email, active FROM subscribers WHERE member_id = ?').bind(me.id),
+    c.env.DB.prepare('SELECT count(*) AS n FROM subscribers WHERE campaign_id = ? AND active = 1').bind(k.id),
   ])
+  const mine = sub?.results[0] as { email: string; active: number } | undefined
   const availability: Record<string, Marks> = {}
   for (const r of (marks?.results ?? []) as { member_id: string; date: string; status: Status }[])
     (availability[r.member_id] ??= {})[r.date] = r.status
-  const campaign: Campaign = { id: k.id, name: k.name, year: k.year, openJoin: !!k.open_join, prefs: JSON.parse(k.prefs) as Prefs }
+  const campaign: Campaign = { id: k.id, name: k.name, year: k.year, openJoin: !!k.open_join, prefs: JSON.parse(k.prefs) as Prefs, info: k.info }
   if (me.is_dm) campaign.joinCode = k.join_code
   const state: State = {
+    games: (games?.results ?? []) as Game[], posts: (posts?.results ?? []) as Post[],
+    // Masked so a DM who reissues a player's link can't read their address.
+    subscription: mine ? { email: mine.email.replace(/^(.).*@/, '$1***@'), active: !!mine.active } : null,
+    ...(me.is_dm && { subscribers: (subs?.results[0] as { n: number } | undefined)?.n ?? 0 }),
     campaign, availability, me: { id: me.id, name: me.name, isDm: !!me.is_dm },
     members: ((members?.results ?? []) as MemberRow[]).map((m) => ({ id: m.id, name: m.name, isDm: !!m.is_dm })),
   }
@@ -154,6 +185,61 @@ async function loadState(c: Context<App>): Promise<State> {
 app.get('/state', async (c) => c.json(await loadState(c)))
 
 const CHAT_PER_CAMPAIGN = 100, CHAT_PER_SITE = 500
+/** Adds n to today's total for a scope, and says whether it stays within max. */
+async function within(c: Context<App>, scope: string, max: number, n = 1): Promise<boolean> {
+  const day = new Date().toISOString().slice(0, 10)
+  const count = await c.env.DB.prepare(`INSERT INTO chat_usage (scope, day, count) VALUES (?1, ?2, ?3)
+    ON CONFLICT (scope, day) DO UPDATE SET count = count + ?3 RETURNING count`).bind(scope, day, n).first<number>('count')
+  return count !== null && count <= max
+}
+const SIGNUPS_PER_CAMPAIGN = 30, SIGNUPS_PER_PERSON = 3, NEWS_PER_CAMPAIGN = 10, EMAILS_PER_SITE = 500
+
+app.post('/subscribe', async (c) => {
+  const me = c.get('member')
+  await limit(c)
+  const b = await body(c), email = text(b.email, 'Your email', 254).toLowerCase()
+  if (!/^[^\s@<>",;:\\()[\]]+@[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(email)) fail(400, 'Enter a valid email address.')
+  await human(c, b.turnstile, 'subscribe')
+  const now = await c.env.DB.prepare('SELECT email, active FROM subscribers WHERE member_id = ?').bind(me.id).first<{ email: string; active: number }>()
+  if (now?.active && now.email === email) return c.json({ ok: true })
+  if (!await within(c, `signup:${me.id}`, SIGNUPS_PER_PERSON) || !await within(c, `signup:${me.campaign_id}`, SIGNUPS_PER_CAMPAIGN) || !await within(c, 'email:*', EMAILS_PER_SITE))
+    fail(429, 'Too many signups today. Try again tomorrow.')
+  const key = newToken()
+  await c.env.DB.prepare(`INSERT INTO subscribers (member_id, campaign_id, email, active, confirm_hash, confirm_expires, leave_key)
+    VALUES (?1, ?2, ?3, 0, ?4, datetime('now', '+2 days'), ?5)
+    ON CONFLICT (member_id) DO UPDATE SET email = ?3, active = 0, confirm_hash = ?4, confirm_expires = datetime('now', '+2 days'), leave_key = ?5`)
+    .bind(me.id, me.campaign_id, email, await hash(key), newToken()).run()
+  try {
+    // Deliberately holds no text written by users: the address hasn't agreed to anything yet.
+    await mailer.send(c.env, { to: email, subject: 'Confirm your Table Night emails',
+      text: `Someone asked for D&D game updates at this address. If that was you, confirm here within 2 days:\n\n${c.env.PUBLIC_URL}/#/confirm/${key}` })
+  } catch (e) {
+    console.error(JSON.stringify({ message: 'confirm email failed', error: mailError(e) }))
+    await c.env.DB.prepare('DELETE FROM subscribers WHERE member_id = ? AND active = 0').bind(me.id).run()
+    return c.json({ error: 'The confirmation email could not be sent. Check the address and try again later.' }, 502)
+  }
+  return c.json({ ok: true }, 201)
+})
+app.delete('/subscribe', async (c) => {
+  await c.env.DB.prepare('DELETE FROM subscribers WHERE member_id = ?').bind(c.get('member').id).run()
+  return c.json({ ok: true })
+})
+/** Error codes only: messages can contain the address. */
+const mailError = (e: unknown) => e instanceof Error && 'code' in e ? String(e.code) : 'unknown'
+
+/** Emails each confirmed subscriber separately, so nobody sees another address. */
+async function notify(c: Context<App>, subject: string, message: string): Promise<{ sent: number; failed: number; note?: string }> {
+  const id = c.get('member').campaign_id
+  const { results } = await c.env.DB.prepare('SELECT email, leave_key FROM subscribers WHERE campaign_id = ? AND active = 1').bind(id).all<{ email: string; leave_key: string }>()
+  if (!results.length) return { sent: 0, failed: 0 }
+  if (!await within(c, `news:${id}`, NEWS_PER_CAMPAIGN) || !await within(c, 'email:*', EMAILS_PER_SITE, results.length))
+    return { sent: 0, failed: results.length, note: "Saved, but not emailed: today's email limit has been reached." }
+  const done = await Promise.allSettled(results.map((r) => mailer.send(c.env, { to: r.email, leaveKey: r.leave_key, subject, text: message } satisfies Mail)))
+  const bad = done.filter((d) => d.status === 'rejected')
+  if (bad.length) console.error(JSON.stringify({ message: 'news email failed', errors: bad.map((d) => mailError(d.reason)) }))
+  return { sent: done.length - bad.length, failed: bad.length }
+}
+
 /** Counts a message against the daily caps. Holds totals only, never text or who sent it. */
 async function countChat(c: Context<App>, campaignId: string) {
   const day = new Date().toISOString().slice(0, 10)
@@ -225,9 +311,50 @@ dm.patch('/campaign', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id), b = await body(c)
   const name = b.name === undefined ? k.name : text(b.name, 'Campaign name', 60)
   const prefs = b.prefs === undefined ? k.prefs : JSON.stringify(parsePrefs(b.prefs, k.year))
+  const info = b.info === undefined ? k.info : prose(b.info, 'Game info', 5000)
   const open = typeof b.openJoin === 'boolean' ? Number(b.openJoin) : k.open_join
-  await c.env.DB.prepare('UPDATE campaigns SET name = ?, prefs = ?, open_join = ? WHERE id = ?').bind(name, prefs, open, k.id).run()
+  await c.env.DB.prepare('UPDATE campaigns SET name = ?, prefs = ?, open_join = ?, info = ? WHERE id = ?').bind(name, prefs, open, info, k.id).run()
   return c.json({ ok: true })
+})
+const SEE_PAGE = 'Open your private Table Night link to see the game page.'
+dm.put('/games/:date', async (c) => {
+  const k = await getCampaign(c, c.get('member').campaign_id), b = await body(c), date = c.req.param('date')
+  if (!isDate(date) || !date.startsWith(String(k.year))) return fail(400, `Games must be in ${k.year}.`)
+  const time = prose(b.time, 'The time', 5), place = prose(b.place, 'The place', 120).replace(/\s+/g, ' '), note = prose(b.note, 'The note', 500)
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail(400, 'Enter a valid time.')
+  const r = await c.env.DB.prepare(`INSERT INTO games (id, campaign_id, date, time, place, note)
+    SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT count(*) FROM games WHERE campaign_id = ?2) < 366
+    ON CONFLICT (campaign_id, date) DO UPDATE SET time = ?4, place = ?5, note = ?6`).bind(crypto.randomUUID(), k.id, date, time, place, note).run()
+  if (!r.meta.changes) fail(409, 'That is too many games.')
+  const what = [`Game night: ${pretty(date)}, ${k.year}${time ? ` at ${time}` : ''}`, place && `Where: ${place}`, note].filter(Boolean).join('\n')
+  return c.json(b.notify === true ? await notify(c, `${k.name}: game on ${pretty(date)}`, `${what}\n\n${SEE_PAGE}`) : {})
+})
+dm.delete('/games/:date', async (c) => {
+  const k = await getCampaign(c, c.get('member').campaign_id), date = c.req.param('date')
+  const r = await c.env.DB.prepare('DELETE FROM games WHERE campaign_id = ? AND date = ?').bind(k.id, date).run()
+  if (!r.meta.changes) fail(404, 'That game was already removed.')
+  return c.json(c.req.query('notify') === '1' ? await notify(c, `${k.name}: game on ${pretty(date)} is off`, `The game on ${pretty(date)}, ${k.year} has been cancelled.\n\n${SEE_PAGE}`) : {})
+})
+dm.post('/posts', async (c) => {
+  const k = await getCampaign(c, c.get('member').campaign_id), b = await body(c)
+  const title = text(b.title, 'The title', 100), message = prose(b.body, 'The update', 5000)
+  if (!message) fail(400, 'Write the update first.')
+  const r = await c.env.DB.prepare('INSERT INTO posts (id, campaign_id, title, body) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT count(*) FROM posts WHERE campaign_id = ?2) < 500')
+    .bind(crypto.randomUUID(), k.id, title, message).run()
+  if (!r.meta.changes) fail(409, 'That is too many updates. Delete some old ones first.')
+  return c.json(b.notify === true ? await notify(c, `${k.name}: ${title}`, `${title}\n\n${message}\n\n${SEE_PAGE}`) : {}, 201)
+})
+dm.put('/posts/:id', async (c) => {
+  const b = await body(c), title = text(b.title, 'The title', 100), message = prose(b.body, 'The update', 5000)
+  if (!message) fail(400, 'Write the update first.')
+  const r = await c.env.DB.prepare('UPDATE posts SET title = ?, body = ? WHERE id = ? AND campaign_id = ?').bind(title, message, c.req.param('id'), c.get('member').campaign_id).run()
+  if (!r.meta.changes) fail(404, 'That update was already removed.')
+  return c.json({})
+})
+dm.delete('/posts/:id', async (c) => {
+  const r = await c.env.DB.prepare('DELETE FROM posts WHERE id = ? AND campaign_id = ?').bind(c.req.param('id'), c.get('member').campaign_id).run()
+  if (!r.meta.changes) fail(404, 'That update was already removed.')
+  return c.json({})
 })
 dm.post('/join-code', async (c) => {
   await c.env.DB.prepare('UPDATE campaigns SET join_code = ? WHERE id = ?').bind(newToken(), c.get('member').campaign_id).run()

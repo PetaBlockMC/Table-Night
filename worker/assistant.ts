@@ -67,6 +67,7 @@ ${JSON.stringify({ campaign: s.campaign.name, user: s.me.name, party: s.members.
 Settings: ${CADENCES[p.cadence]}, first session around ${p.startDate} (${p.startFlex} days either way), preferred weekdays ${JSON.stringify(p.weekdays)} (${DAYS}; empty means any), players needed ${p.minPlayers || 'everyone'}${s.me.isDm ? `, self-join ${s.campaign.openJoin ? 'on' : 'off'}` : ''}
 The user's answers from today:
 ${marksByMonth(s.campaign.year, s.availability[s.me.id] ?? {}, today)}
+Confirmed games: ${JSON.stringify(s.games.filter((g) => g.date >= today).slice(0, 8).map(({ date, time, place }) => ({ date, day: WEEKDAYS[weekday(date)], time, place })))}
 No answers at all yet: ${s.members.filter((m) => !Object.keys(s.availability[m.id] ?? {}).length).map((m) => m.name).join(', ') || 'nobody, everyone has answered something'}
 Suggested sessions:
 ${sched.join('\n') || 'none'}

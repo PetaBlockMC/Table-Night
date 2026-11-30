@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import YearMap, { type Cell } from './YearMap.vue'
 import PatternPanel from './PatternPanel.vue'
 import PartyPanel from './PartyPanel.vue'
+import HomePanel from './HomePanel.vue'
 import NightRow from './NightRow.vue'
 import ChatTab from './ChatTab.vue'
 import CopyLink from './CopyLink.vue'
@@ -15,7 +16,7 @@ import { CADENCES, type State, type Status } from '../shared/types'
 
 const props = defineProps<{ token: string }>()
 const state = ref<State>(), error = ref(''), today = ref(todayLocal())
-const tab = ref<'mine' | 'nights' | 'party'>('mine')
+const tab = ref<'home' | 'mine' | 'nights' | 'party'>('home')
 const brush = ref<Status | 'clear'>('yes'), showPattern = ref(false), showLink = ref(false), limit = ref(12), picked = ref('')
 const BRUSHES = [['yes', '✓ Yes'], ['maybe', '? Maybe'], ['no', '✕ No'], ['clear', 'Erase']] as const
 
@@ -83,6 +84,9 @@ const monthHasMarks = (m: number) => monthDates(state.value!.campaign.year, m).s
 const best = computed(() => state.value ? bestNights(state.value, today.value) : [])
 const schedule = computed(() => state.value ? planSchedule(state.value, today.value) : [])
 const chosen = computed(() => new Set(schedule.value.flatMap((x) => x.night ? [x.night.date] : [])))
+const confirmed = computed(() => new Set(state.value?.games.map((g) => g.date)))
+const draftDate = ref('')
+function draftGame(d: string) { draftDate.value = d; tab.value = 'home' }
 const everyoneCount = computed(() => best.value.filter((n) => n.everyone).length)
 const waiting = computed(() => state.value?.members.filter((m) => !Object.keys(state.value!.availability[m.id] ?? {}).length).map((m) => m.name) ?? [])
 const counts = computed(() => Object.fromEntries(Object.entries(state.value?.availability ?? {}).map(([k, v]) => [k, Object.keys(v).length])))
@@ -127,12 +131,15 @@ const url = computed(() => linkFor('me', props.token))
     <div v-if="showLink" class="room mt-4 max-w-2xl p-4"><p class="mb-2">This link is your key. Bookmark it to come back, and don't share it: anyone with it can change your answers.</p><CopyLink :url="url" label="Your private link" /></div>
 
     <nav class="tabs tabs-border mt-5 mb-5" aria-label="Views">
+      <button class="tab text-lg" :class="tab === 'home' && 'tab-active font-bold'" :aria-current="tab === 'home'" @click="tab = 'home'; load()">Home</button>
       <button class="tab text-lg" :class="tab === 'mine' && 'tab-active font-bold'" :aria-current="tab === 'mine'" @click="tab = 'mine'">My nights</button>
       <button class="tab text-lg" :class="tab === 'nights' && 'tab-active font-bold'" :aria-current="tab === 'nights'" @click="tab = 'nights'; load()">Game nights</button>
       <button v-if="state.me.isDm" class="tab text-lg" :class="tab === 'party' && 'tab-active font-bold'" :aria-current="tab === 'party'" @click="tab = 'party'; load()">Party</button>
     </nav>
 
-    <template v-if="tab === 'mine'">
+    <HomePanel v-if="tab === 'home'" :state="state" :token="token" :today="today" :draft-date="draftDate" @refresh="load" @mark="tab = 'mine'" @drafted="draftDate = ''" />
+
+    <template v-else-if="tab === 'mine'">
       <div class="room sticky top-2 z-20 mb-5 flex flex-wrap items-center gap-2 p-2">
         <div class="join" role="group" aria-label="Answer to paint">
           <button v-for="[k, l] in BRUSHES" :key="k" class="btn join-item px-3" :class="brush === k && { yes: 'btn-success', maybe: 'btn-warning', no: 'btn-error', clear: 'btn-neutral' }[k]" :aria-pressed="brush === k" @click="brush = k">{{ l }}</button></div>
@@ -152,15 +159,15 @@ const url = computed(() => linkFor('me', props.token))
       <div class="mb-6 grid items-start gap-5 lg:grid-cols-2">
         <div class="rock"><section class="room p-5"><h2 class="text-3xl">Suggested sessions</h2>
           <p class="mb-3">{{ CADENCES[state.campaign.prefs.cadence] }}, starting around {{ pretty(state.campaign.prefs.startDate) }}</p>
-          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="s in schedule" :key="s.ideal" class="py-2"><NightRow v-if="s.night" :night="s.night" :size="state.members.length" /><p v-else class="py-1 pl-[4.25rem]">Around {{ pretty(s.ideal) }}: no night works yet</p></li></ol>
+          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="s in schedule" :key="s.ideal" class="py-2"><NightRow v-if="s.night" :night="s.night" :size="state.members.length" :confirmed="confirmed.has(s.night.date)"><button v-if="state.me.isDm && !confirmed.has(s.night.date)" class="btn btn-sm" @click="draftGame(s.night.date)">Confirm</button></NightRow><p v-else class="py-1 pl-[4.25rem]">Around {{ pretty(s.ideal) }}: no night works yet</p></li></ol>
           <p v-if="!schedule.length">No sessions left to plan this year.</p></section></div>
         <div class="rock"><section class="room p-5"><h2 class="text-3xl">Best nights</h2><p class="mb-3">Nights with the DM and at least the players needed</p>
           <p v-if="!best.length">None yet. {{ state.members.length < 2 ? 'Add players to start comparing nights.' : 'Nights appear here as people answer.' }}</p>
-          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="n in best.slice(0, limit)" :key="n.date" class="py-2"><NightRow :night="n" :size="state.members.length" /></li></ol>
+          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="n in best.slice(0, limit)" :key="n.date" class="py-2"><NightRow :night="n" :size="state.members.length" :confirmed="confirmed.has(n.date)"><button v-if="state.me.isDm && !confirmed.has(n.date)" class="btn btn-sm" @click="draftGame(n.date)">Confirm</button></NightRow></li></ol>
           <button v-if="best.length > limit" class="btn btn-sm mt-3" @click="limit += 20">Show more</button></section></div>
       </div>
       <div class="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2"><span class="flex items-center gap-2"><span class="cell full !w-9">8<i>{{ state.members.length }}</i></span>Everyone</span><span class="flex items-center gap-2"><span class="cell most !w-9">8</span>Enough to play</span><span class="flex items-center gap-2"><span class="cell chosen !w-9">8</span>Suggested session</span><span>The small number is how many can come.</span></div>
-      <div v-if="picked && rated[picked]" class="room sticky top-2 z-20 mb-4 flex items-center justify-between gap-3 p-3"><NightRow :night="rated[picked]!" :size="state.members.length" /><button class="btn btn-sm" @click="picked = ''">Close</button></div>
+      <div v-if="picked && rated[picked]" class="room sticky top-2 z-20 mb-4 flex items-center justify-between gap-3 p-3"><NightRow :night="rated[picked]!" :size="state.members.length" :confirmed="confirmed.has(picked)"><button v-if="state.me.isDm && !confirmed.has(picked)" class="btn btn-sm" @click="draftGame(picked)">Confirm</button></NightRow><button class="btn btn-sm" @click="picked = ''">Close</button></div>
       <YearMap :year="state.campaign.year" :today="today" :cell="partyCell" @pick="picked = $event" />
     </template>
 

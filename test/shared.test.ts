@@ -32,7 +32,8 @@ describe('patterns', () => {
   })
 })
 const state = (over: object = {}): State => ({
-  campaign: { id: 'c', name: 'C', year: 2027, openJoin: true, prefs: { cadence: 'biweekly', startDate: '2027-01-08', startFlex: 3, weekdays: [5], minPlayers: 1, ...over } },
+  campaign: { id: 'c', name: 'C', year: 2027, openJoin: true, info: '', prefs: { cadence: 'biweekly', startDate: '2027-01-08', startFlex: 3, weekdays: [5], minPlayers: 1, ...over } },
+  games: [], posts: [], subscription: null,
   me: { id: 'd', name: 'D', isDm: true },
   members: [{ id: 'd', name: 'D', isDm: true }, { id: 'a', name: 'A', isDm: false }, { id: 'b', name: 'B', isDm: false }],
   availability: { d: {}, a: {}, b: {} },

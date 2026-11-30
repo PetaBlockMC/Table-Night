@@ -14,11 +14,19 @@ export interface Prefs {
 export interface Member { id: string; name: string; isDm: boolean }
 export type Marks = Record<string, Status>
 export interface Campaign {
-  id: string; name: string; year: number; openJoin: boolean; prefs: Prefs
+  id: string; name: string; year: number; openJoin: boolean; prefs: Prefs; info: string
   /** Only sent to the DM. */
   joinCode?: string
 }
+export interface Game { id: string; date: string; time: string; place: string; note: string }
+export interface Post { id: string; title: string; body: string; createdAt: string }
 export interface State {
+  games: Game[]
+  posts: Post[]
+  /** Your own signup, with the address masked. */
+  subscription: { email: string; active: boolean } | null
+  /** Confirmed subscribers. Only sent to the DM, and never the addresses. */
+  subscribers?: number
   campaign: Campaign
   me: Member
   members: Member[]

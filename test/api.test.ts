@@ -1,3 +1,4 @@
+import { mailer, render, type Mail } from '../worker/mail'
 import { env, SELF, applyD1Migrations } from 'cloudflare:test'
 import { ask } from '../worker/assistant'
 import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
@@ -94,4 +95,68 @@ it('chat needs a link, validates input and reads tool calls', async () => {
   const reply = (finish_reason: string) => ({ run: async () => ({ choices: [{ finish_reason, message: { content: null, tool_calls: [{ function: { name: 'propose', arguments: '{"actions":[{"action":"mark_dates","dates":["2027-06-04"],"status":"yes"}]}' } }] } }] }) }) as any
   expect((await ask(reply('tool_calls'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toMatchObject([{ name: 'mark_dates', args: { dates: ['2027-06-04'], status: 'yes' } }])
   expect((await ask(reply('length'), state, [{ role: 'user', content: 'x' }], '2027-01-01')).calls).toEqual([])
+})
+it('runs the game home page, DM only', async () => {
+  const gm = await create(), other = await create()
+  const p = (await call('POST', '/dm/members', gm, { name: 'Pip' })).data.token
+  expect((await call('PATCH', '/dm/campaign', gm, { info: 'Bring dice\nand snacks' })).status).toBe(200)
+  expect((await call('PUT', '/dm/games/2027-02-05', gm, { time: '18:30', place: 'Inn', note: '' })).status).toBe(200)
+  expect((await call('PUT', '/dm/games/2027-02-05', gm, { time: '19:00' })).status).toBe(200)
+  expect((await call('POST', '/dm/posts', gm, { title: 'Hi', body: 'There' })).status).toBe(201)
+  const s = (await call('GET', '/state', p)).data
+  expect(s.campaign.info).toBe('Bring dice\nand snacks')
+  expect(s.games).toMatchObject([{ date: '2027-02-05', time: '19:00', place: '' }])
+  expect(s.posts).toMatchObject([{ title: 'Hi', body: 'There' }])
+  expect(s.subscribers).toBeUndefined()
+  for (const [m, path, b] of [['PUT', '/dm/games/2027-03-05', {}], ['DELETE', '/dm/games/2027-02-05'], ['POST', '/dm/posts', { title: 'x', body: 'x' }], ['PUT', `/dm/posts/${s.posts[0].id}`, { title: 'x', body: 'x' }], ['DELETE', `/dm/posts/${s.posts[0].id}`]] as const) {
+    expect((await call(m, path, p, b)).status).toBe(403)
+    if (m !== 'POST' && path !== '/dm/games/2027-03-05') expect((await call(m, path, other, b)).status).toBe(404)
+  }
+  for (const [d, b] of [['2026-02-05', {}], ['2027-02-30', {}], ['2027-02-06', { time: '25:00' }], ['2027-02-06', { place: 'x'.repeat(121) }]] as const)
+    expect((await call('PUT', `/dm/games/${d}`, gm, b)).status).toBe(400)
+  // a preferences save must not wipe the info
+  await call('PATCH', '/dm/campaign', gm, { openJoin: false })
+  expect((await call('GET', '/state', gm)).data.campaign.info).toContain('snacks')
+})
+it('email signup needs a link, Turnstile and confirmation, and can be left', async () => {
+  const sent: Mail[] = []
+  vi.spyOn(mailer, 'send').mockImplementation(async (_e, m) => { sent.push(m) })
+  const gm = await create(), p = (await call('POST', '/dm/members', gm, { name: 'Pip' })).data.token
+  const join = (t: string | undefined, email: unknown, turnstile: unknown = 'subscribe') => call('POST', '/subscribe', t, { email, turnstile })
+  expect((await join(undefined, 'pip@x.test')).status).toBe(401)
+  expect((await join(p, 'pip@x.test', 'join')).status).toBe(403)
+  for (const bad of ['nope', 'a@b', 'a@x.test, b@x.test', 'a@x.test\nBcc: b@x.test', 'A <a@x.test>', 7]) expect((await join(p, bad)).status).toBe(400)
+  expect(sent).toHaveLength(0)
+  expect((await join(p, 'Pip@X.test')).status).toBe(201)
+  expect(sent[0]!.text).not.toContain('Strahd')
+  await call('POST', '/dm/posts', gm, { title: 'Early', body: 'x', notify: true })
+  expect(sent).toHaveLength(1) // unconfirmed gets nothing
+  const key = sent[0]!.text.match(/confirm\/([\w-]{32})/)![1]
+  expect((await call('POST', '/confirm', undefined, { key: 'a'.repeat(32) })).status).toBe(404)
+  expect((await call('POST', '/confirm', undefined, { key })).status).toBe(200)
+  expect((await call('POST', '/confirm', undefined, { key })).status).toBe(404)
+  expect((await call('GET', '/state', p)).data.subscription).toEqual({ email: 'p***@x.test', active: true })
+  const g = (await call('GET', '/state', gm)).data
+  expect(g.subscribers).toBe(1)
+  expect(JSON.stringify(g)).not.toContain('x.test')
+  expect((await call('PUT', '/dm/games/2027-02-05', gm, { notify: true })).data).toEqual({ sent: 1, failed: 0 })
+  expect((await call('DELETE', '/dm/games/2027-02-05?notify=1', gm)).data.sent).toBe(1)
+  const leave = sent[1]!.leaveKey
+  expect((await SELF.fetch(`http://x/api/unsubscribe?key=${leave}`, { method: 'POST', body: 'List-Unsubscribe=One-Click' })).status).toBe(200)
+  expect((await call('POST', '/dm/posts', gm, { title: 'Late', body: 'x', notify: true })).data.sent).toBe(0)
+  // removing a player removes their address
+  await join(p, 'pip@x.test')
+  await call('DELETE', `/dm/members/${(await call('GET', '/state', p)).data.me.id}`, gm)
+  expect(await (env as any).DB.prepare("SELECT count(*) n FROM subscribers").first('n')).toBe(0)
+})
+it('limits signups per person', async () => {
+  vi.spyOn(mailer, 'send').mockResolvedValue()
+  const gm = await create(), out: number[] = []
+  for (let i = 0; i < 4; i++) out.push((await call('POST', '/subscribe', gm, { email: `a${i}@x.test`, turnstile: 'subscribe' })).status)
+  expect(out).toEqual([201, 201, 201, 429])
+})
+it('escapes emails and links only to our site', () => {
+  const r = render({ to: 'a@x.test', subject: 's', text: '<b>hi</b> https://evil.test/#/me/x https://good.test/#/confirm/abc' }, 'https://good.test')
+  expect(r.html).not.toContain('<b>')
+  expect(r.html.match(/<a /g)).toHaveLength(1)
 })
