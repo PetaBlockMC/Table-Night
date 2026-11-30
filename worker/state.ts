@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import type { Campaign, Game, Marks, Post, Prefs, State, Status } from '../shared/types'
 import { parseDoc } from './docs'
 import { fail, getCampaign, type App, type MemberRow } from './http'
+import { readable } from './wiki'
 
 /** m***@x***.com. Custom domains can name a person, so only the ending is shown. */
 const mask = (email: string) => email.replace(/^(.)[^@]*@(.).*(\.[^.]+)$/, '$1***@$2***$3')
@@ -15,10 +16,18 @@ const postsQuery = (c: Context<App>, campaign: string, docs: boolean, before: st
     WHERE campaign_id = ?1 AND (?2 IS NULL OR (created_at, rowid) < (SELECT created_at, rowid FROM posts WHERE id = ?2))
     ORDER BY created_at DESC, rowid DESC LIMIT ${POSTS + 1}`,
   ).bind(campaign, before)
-const toPosts = (rows: unknown[]) => ({
-  posts: (rows as PostRow[]).slice(0, POSTS).map((p): Post => ({ ...p, doc: parseDoc(p.doc) })),
-  more: rows.length > POSTS,
-})
+async function toPosts(c: Context<App>, rows: unknown[]) {
+  const posts = (rows as PostRow[]).slice(0, POSTS).map((p): Post => ({ ...p, doc: parseDoc(p.doc) })),
+    rich = posts.filter((p) => p.doc),
+    docs = await readable(
+      c,
+      rich.map((p) => p.doc!),
+    )
+  rich.forEach((p, i) => {
+    p.doc = docs[i]!
+  })
+  return { posts, more: rows.length > POSTS }
+}
 /** The page of updates older than the given one. */
 export async function olderPosts(c: Context<App>, before: string): Promise<{ posts: Post[]; more: boolean }> {
   const id = c.get('member').campaign_id
@@ -27,7 +36,7 @@ export async function olderPosts(c: Context<App>, before: string): Promise<{ pos
     postsQuery(c, id, true, before),
   ])
   if (!at?.results.length) fail(404, 'That update was removed. Reload the page.')
-  return toPosts(rows!.results)
+  return toPosts(c, rows!.results)
 }
 
 /** The text of updates only, unless their documents are asked for. */
@@ -63,7 +72,7 @@ export async function loadState(c: Context<App>, docs = false): Promise<State> {
     info: k.info,
   }
   if (me.is_dm) campaign.joinCode = k.join_code
-  const latest = toPosts(posts?.results ?? [])
+  const latest = await toPosts(c, posts?.results ?? [])
   const state: State = {
     games: (games?.results ?? []) as Game[],
     posts: latest.posts,

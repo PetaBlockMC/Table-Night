@@ -46,6 +46,26 @@ export interface Post {
   version: number
   createdAt: string
 }
+export interface WikiEntry {
+  id: string
+  title: string
+  /** Always false for players: hidden pages aren't sent to them. */
+  hidden: boolean
+  updatedAt: string
+}
+export interface WikiSection {
+  id: string
+  name: string
+  pages: WikiEntry[]
+}
+export interface WikiPage extends WikiEntry {
+  /** Its section's id. */
+  section: string
+  doc: Doc
+  version: number
+  /** Sides are 0 if the picture has been removed. */
+  cover: { id: string; alt: string; width: number; height: number } | null
+}
 export interface State {
   /** Soonest first. */
   games: Game[]

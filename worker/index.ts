@@ -7,6 +7,7 @@ import { dm } from './routes/dm'
 import { member } from './routes/member'
 import { pictures } from './routes/pictures'
 import { open } from './routes/open'
+import { wiki, wikiDm } from './routes/wiki'
 
 const app = new Hono<App>().basePath('/api')
 
@@ -27,7 +28,9 @@ app.notFound((c) => c.json({ error: 'Not found.' }, 404))
 
 app.route('/', open)
 app.route('/', member)
+app.route('/wiki', wiki)
 app.route('/dm', dm)
+app.route('/dm/wiki', wikiDm)
 
 export default {
   fetch: (request, env, ctx) =>
