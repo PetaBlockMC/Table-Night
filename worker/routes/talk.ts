@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { auth, fail, socketAuth, type App } from '../http'
+import { auth, fail, NOT_VALID, socketAuth, stillIn, type App } from '../http'
 import { upload } from '../images'
 import { dropPictures } from '../pictureCleanup'
 
@@ -11,8 +11,10 @@ talk.post('/images', auth, async (c) => {
     chat = c.env.TALK.getByName(me.campaign_id)
   if (!(await chat.isOpen())) fail(409, 'The chat is closed.')
   const p = await upload(c, 'talk')
-  if (!(await chat.hold(me.id, !!me.is_dm, p))) {
+  const good = await stillIn(c)
+  if (!good || !(await chat.hold(me.id, !!me.is_dm, p))) {
     c.executionCtx.waitUntil(dropPictures(c.env, [p.id]))
+    if (!good) fail(401, NOT_VALID)
     fail(409, 'The chat is closed.')
   }
   return c.json(p, 201)

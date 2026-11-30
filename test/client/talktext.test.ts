@@ -37,6 +37,19 @@ describe('formatting', () => {
     ['``', '``'],
     ['<b>html</b> &amp;', '<b>html</b> &amp;'],
     ['¯\\_(ツ)_/¯', '¯_(ツ)_/¯'],
+    // Nothing said is ever lost.
+    ['>', '>'],
+    ['> ', '> '],
+    ['``````', '``````'],
+    ['``` ```', '``` ```'],
+    ['>:( no', '>:( no'],
+    ['>_<', '>_<'],
+    ['*a `b*c` d*', '<i>a <c>b*c</c> d</i>'],
+    ['_see https://x.y/Foo_(bar) ok_', '<i>see <a https://x.y/Foo_(bar)> ok</i>'],
+    ['https://x.y/abc_', '<a https://x.y/abc_>'],
+    ['https://x.y/?a=[1]', '<a https://x.y/?a=[1]>'],
+    ['_https://x.y/abc_', '<i><a https://x.y/abc></i>'],
+    ['[https://x.y]', '[<a https://x.y>]'],
   ])('%s', (s, out) => expect(one(s)).toBe(out))
   it('keeps lines, and knows quotes and code blocks', () => {
     expect(read('a\nb\n\nc')).toEqual(['a\nb\n\nc'])
@@ -55,9 +68,10 @@ describe('formatting', () => {
     for (const s of ['*', '**', '_a', '~~', '`', '\\', '> ', '```', '*a **b ', 'https://', '😀'])
       for (const x of [s.repeat(1000 / s.length), `${s.repeat(400 / s.length)}x${s.repeat(400 / s.length)}`]) {
         parseTalk(x)
+        parseTalk(('http://^' + s).repeat(60).slice(0, 500) + ')'.repeat(500))
         onlyEmojis(x)
       }
-    expect(performance.now() - t).toBeLessThan(500)
+    expect(performance.now() - t).toBeLessThan(300)
   })
 })
 describe('videos', () => {

@@ -39,12 +39,15 @@ async function bottom() {
   scroller.value?.scrollTo({ top: scroller.value.scrollHeight })
 }
 function scrolled() {
-  const e = scroller.value!
-  back.value = e.scrollHeight - e.scrollTop - e.clientHeight > 60
+  // May come just after this has been put away.
+  const e = scroller.value
+  if (e) back.value = e.scrollHeight - e.scrollTop - e.clientHeight > 60
 }
 watch(
-  () => messages.value.at(-1)?.id,
-  () => {
+  () => messages.value.at(-1)?.id ?? 0,
+  (now, was) => {
+    // Deleting the last one must not move the reader.
+    if (now < was) return
     if (!back.value || messages.value.at(-1)?.key) void bottom()
   },
 )
@@ -81,12 +84,14 @@ async function say(everywhere = false) {
   const said = t.say(everywhere, check.value)
   input.value?.focus()
   await said
-  // A check works once.
+  // A check works once, even where its box has gone.
+  check.value = ''
   widget.value?.reset()
 }
 const pictureIn = (d: DataTransfer | null) => [...(d?.files ?? [])].find((f) => f.type.startsWith('image/'))
 function paste(e: ClipboardEvent) {
-  const f = pictureIn(e.clipboardData)
+  // Words copied from some programs come with a picture of themselves.
+  const f = e.clipboardData?.types.includes('text/plain') ? undefined : pictureIn(e.clipboardData)
   if (!f) return
   e.preventDefault()
   void t.attach(f)
@@ -120,17 +125,22 @@ async function put(before: string, after = '') {
   const e = input.value!,
     { selectionStart: a, selectionEnd: b, value } = e,
     next = value.slice(0, a) + before + value.slice(a, b) + after + value.slice(b)
+  e.focus()
   if (next.length > MAX_TALK) return
   t.draft.value = next
   await nextTick()
   e.focus()
   e.setSelectionRange(a + before.length, b + before.length)
 }
-function quote() {
+async function quote() {
   const e = input.value!,
-    a = e.value.lastIndexOf('\n', e.selectionStart - 1) + 1
-  e.setSelectionRange(a, a)
-  void put('> ')
+    { selectionStart: from, selectionEnd: to, value } = e,
+    a = from ? value.lastIndexOf('\n', from - 1) + 1 : 0
+  e.focus()
+  if (value.length + 2 > MAX_TALK) return
+  t.draft.value = `${value.slice(0, a)}> ${value.slice(a)}`
+  await nextTick()
+  e.setSelectionRange(from + 2, to + 2)
 }
 const TOOLS = [
   { label: 'Bold', text: 'B', cls: 'font-bold', run: () => put('**', '**') },
@@ -155,9 +165,14 @@ function closeEmojis() {
   input.value?.focus()
 }
 const mayDelete = (m: TalkMessage) => props.isDm || (m.key !== undefined && !m.dm)
+const about = (m: TalkMessage) =>
+  m.text ? `“${m.text.length > 40 ? m.text.slice(0, 40).trim() + '…' : m.text}”` : `${m.name}'s picture`
 async function remove(m: TalkMessage) {
-  if (await ask(m.all ? 'Delete this message from every room?' : 'Delete this message?', 'Delete'))
+  const what = about(m)
+  if (await ask(m.all ? `Delete ${what} from every room?` : `Delete ${what}?`, 'Delete')) {
     t.send({ t: 'del', room: m.room, id: m.id })
+    scroller.value?.focus()
+  }
 }
 const large = ref<TalkPicture>(),
   frame = ref<HTMLDialogElement>(),
@@ -203,10 +218,10 @@ defineExpose({ focus: () => input.value?.focus() })
         <TalkText v-if="m.text" :parts="parts" :class="big && 'big'" />
         <template v-if="m.picture">
           <p v-if="gone.has(m.picture.id)" class="text-sm italic">Picture removed</p>
-          <button v-else type="button" class="talk-picture" aria-label="Enlarge picture" @click="enlarge(m.picture)">
+          <button v-else type="button" class="talk-picture" title="Enlarge" @click="enlarge(m.picture)">
             <PassImage
               :id="m.picture.id"
-              :alt="m.text ? '' : `Picture from ${m.name}`"
+              :alt="`Picture from ${m.name}`"
               :width="m.picture.width"
               :height="m.picture.height"
               loading="lazy"
@@ -219,7 +234,7 @@ defineExpose({ focus: () => input.value?.focus() })
           v-if="mayDelete(m)"
           type="button"
           class="talk-delete"
-          :aria-label="`Delete ${m.name}'s message`"
+          :aria-label="`Delete ${about(m)}`"
           title="Delete"
           @click="remove(m)"
         >
@@ -234,15 +249,7 @@ defineExpose({ focus: () => input.value?.focus() })
     <div v-if="t.picture.value" class="talk-attached">
       <img :src="t.picture.value.preview" alt="" />
       <p class="min-w-0 flex-1 truncate text-sm">{{ t.picture.value.file.name }}</p>
-      <button
-        type="button"
-        class="btn btn-sm btn-ghost"
-        aria-label="Remove picture"
-        :disabled="t.share.value !== undefined"
-        @click="t.picture.value = undefined"
-      >
-        Remove
-      </button>
+      <button type="button" class="btn btn-sm btn-ghost" aria-label="Remove picture" @click="t.detach">Remove</button>
       <progress
         v-if="t.share.value !== undefined"
         class="progress w-full"
@@ -320,8 +327,15 @@ defineExpose({ focus: () => input.value?.focus() })
         To all rooms
       </button>
     </form>
-    <dialog ref="frame" class="talk-large" aria-label="Picture" @click="frame?.close()" @close="large = undefined">
-      <PassImage v-if="large" :id="large.id" alt="" :width="large.width" :height="large.height" />
+    <dialog
+      ref="frame"
+      class="talk-large"
+      aria-label="Picture"
+      @keydown.esc.stop
+      @click="frame?.close()"
+      @close="large = undefined"
+    >
+      <PassImage v-if="large" :id="large.id" alt="The picture, larger" :width="large.width" :height="large.height" />
       <button type="button" class="btn btn-sm">Close</button>
     </dialog>
   </div>

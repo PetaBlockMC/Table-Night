@@ -15,6 +15,7 @@ export const LIMITS = {
   talkPicturesPerCampaign: 30,
   talkPicturesPerPerson: 15,
   avatarsPerPerson: 5,
+  avatarsPerCampaign: 20,
   // A month of these stays under the 5,000 free re-encodes.
   picturesPerSite: 140,
 }

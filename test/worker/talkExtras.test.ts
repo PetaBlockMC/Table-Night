@@ -2,6 +2,7 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF } from 'cloudflare
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PICTURE_GONE, type FromClient, type FromServer, type TalkMessage, type TalkState } from '../../shared/talk'
 import { newToken } from '../../worker/http'
+import { imager } from '../../worker/images'
 import { bucket } from '../../worker/pictureCleanup'
 import { add, call, create, cron, DB, emailLink, setup, state } from './helpers'
 import { sample } from './samples'
@@ -138,6 +139,19 @@ describe('chat pictures', () => {
     await t.pipIn.say({ text: '  ' })
     expect(t.pipIn.error()).toContain('Write 1 to')
   })
+  it('go when their sender does, and are refused if their link ended on the way', async () => {
+    const t = await playing()
+    await post(t.pip)
+    await call('DELETE', `/dm/members/${t.id('Pip')}`, t.gm)
+    await empty()
+    const encode = imager.encode.bind(imager)
+    vi.spyOn(imager, 'encode').mockImplementation(async (...a) => {
+      await call('POST', `/dm/members/${t.id('Mo')}/link`, t.gm)
+      return encode(...a)
+    })
+    expect((await post(t.mo)).status).toBe(401)
+    await empty()
+  })
   it('keeps three unsaid ones a person, and deletes the oldest', async () => {
     const t = await playing()
     const ids: string[] = []
@@ -223,7 +237,7 @@ describe('chat pictures', () => {
     await t.pipIn.say({ text: 'old' })
     await runInDurableObject(chat, (i, s) => {
       s.storage.sql.exec(
-        'DROP INDEX messages_by_picture; DROP TABLE pictures; ALTER TABLE messages DROP COLUMN picture; ALTER TABLE messages DROP COLUMN width; ALTER TABLE messages DROP COLUMN height;',
+        'DROP INDEX messages_by_picture; DROP TABLE pictures; DROP TABLE gone; ALTER TABLE messages DROP COLUMN picture; ALTER TABLE messages DROP COLUMN width; ALTER TABLE messages DROP COLUMN height;',
       )
       ;(i as any).constructor.prototype.extend.call(i)
     })
@@ -283,6 +297,16 @@ describe('deleting messages', () => {
   })
 })
 
+describe('what was deleted', () => {
+  it.each(['del', 'clear', 'remove'] as const)('does not come back when sent again after %s', async (how) => {
+    const t = await playing()
+    await t.dm.do({ t: 'move', member: t.id('Pip'), room: t.crypt })
+    await t.pipIn.say({ room: t.crypt, text: 'oops', key: 'again' })
+    await t.dm.do(how === 'del' ? { t: 'del', room: t.crypt, id: 1 } : { t: how, room: t.crypt })
+    await t.pipIn.say({ room: how === 'remove' ? 'main' : t.crypt, text: 'oops', key: 'again' })
+    expect([t.pipIn.messages(), t.pipIn.of('ok')]).toEqual([[], [{ t: 'ok', key: 'again' }]])
+  })
+})
 describe('clearing', () => {
   it('empties one room or all of them while the chat stays open, for the DM only', async () => {
     const t = await playing()
@@ -345,6 +369,15 @@ describe('avatars', () => {
     const t = await playing()
     await setUsed(`avatar:${t.id('Pip')}`, 5)
     expect((await put(t.pip)).status).toBe(429)
+  })
+  it('tell nobody when nothing changed, and stop at twenty a day in a game', async () => {
+    const t = await playing()
+    t.dm.got.length = 0
+    await call('DELETE', '/avatar', t.pip)
+    await t.dm.quiet()
+    expect(t.dm.of('party')).toEqual([])
+    await setUsed(`avatar:${t.campaign}`, 20)
+    expect((await put(t.mo)).status).toBe(429)
   })
   it('does nothing for a link replaced on the way', async () => {
     const t = await playing()

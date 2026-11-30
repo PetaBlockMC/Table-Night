@@ -18,7 +18,7 @@ export const uploadPicture = (
   file: File,
   token: string,
   onProgress: (share: number) => void,
-  { to = 'POST /dm/images', check = '' } = {},
+  { to = 'POST /dm/images', check = '', signal }: { to?: string; check?: string; signal?: AbortSignal } = {},
 ): Promise<Uploaded> =>
   new Promise((resolve, reject) => {
     const x = new XMLHttpRequest()
@@ -30,6 +30,9 @@ export const uploadPicture = (
     x.upload.onprogress = (e) => {
       if (e.lengthComputable) onProgress(e.loaded / e.total)
     }
+    x.timeout = 120_000
+    x.ontimeout = x.onabort = () => reject(new ApiError('That took too long. Try again.', 0))
+    signal?.addEventListener('abort', () => x.abort())
     x.onerror = () => reject(new ApiError('Could not reach the server. Check your connection.', 0))
     x.onload = () => {
       const r = x.response as (Uploaded & { error?: string }) | null

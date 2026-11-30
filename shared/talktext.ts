@@ -17,42 +17,86 @@ const DEEPEST = 4
 const word = (c: string | undefined) => !!c && /[\p{L}\p{N}_]/u.test(c)
 const space = (c: string | undefined) => !c || /\s/.test(c)
 
-/** The web address at the start of this, without the punctuation a sentence puts after it. */
-function address(s: string): string {
-  let a = /^https?:\/\/[^\s<>"`]+/.exec(s)?.[0] ?? ''
-  for (;;) {
-    const last = a.at(-1)
-    if (!last) return ''
-    const wrapped = last === ')' && a.split('(').length >= a.split(')').length
-    if (wrapped || !/[.,!?;:'")\]}*_~]/.test(last)) break
-    a = a.slice(0, -1)
+/** What a message is made of before marks are looked for: letters, and things marks can't reach into. */
+type Atom = { c: string; plain?: boolean } | { bit: Bit }
+const char = (a: Atom | undefined) => (a && 'c' in a && !a.plain ? a.c : undefined)
+/** Something that isn't a space, as a mark needs beside it. */
+const solid = (a: Atom | undefined) => !!a && ('bit' in a || !space(a.c))
+const wordy = (a: Atom | undefined) => !!a && 'c' in a && word(a.c)
+
+/** Leaves out the punctuation a sentence puts after an address. */
+function address(raw: string, before: string): string {
+  const count = (c: string) => raw.split(c).length - 1
+  const spare = { ')': count(')') - count('('), ']': count(']') - count('['), '}': count('}') - count('{') }
+  let end = raw.length
+  for (; end; end--) {
+    const c = raw[end - 1]!
+    if (c in spare) {
+      if (spare[c as ')']-- <= 0) break
+    } else if ('*_~'.includes(c)) {
+      // Part of the address, unless a mark was opened before it.
+      if (!(c === '_' ? /(?:^|[^\p{L}\p{N}_])_(?:\S|$)/u : c === '*' ? /\*/ : /~~/).test(before)) break
+    } else if (!/[.,!?;:'"]/.test(c)) break
   }
+  const a = raw.slice(0, end)
   return a.length <= 1000 && URL.canParse(a) ? a : ''
 }
+function atomsOf(s: string): Atom[] {
+  const out: Atom[] = []
+  for (let i = 0; i < s.length;) {
+    const c = s[i]!
+    if (c === '\\' && /[\\*_~`>]/.test(s[i + 1] ?? '')) {
+      out.push({ c: s[i + 1]!, plain: true })
+      i += 2
+      continue
+    }
+    if (c === '`') {
+      const end = s.indexOf('`', i + 1)
+      if (end > i + 1) {
+        out.push({ bit: { t: 'code', text: s.slice(i + 1, end) } })
+        i = end + 1
+        continue
+      }
+    }
+    if (c === 'h' && !/[\p{L}\p{N}]/u.test(s[i - 1] ?? '')) {
+      const raw = /^https?:\/\/[^\s<>"`]+/.exec(s.slice(i))?.[0] ?? ''
+      const a = raw && address(raw, s.slice(0, i))
+      if (a) {
+        out.push({ bit: { t: 'link', href: a, text: a } })
+        i += a.length
+        continue
+      }
+      // Looked at once only.
+      for (const x of raw) out.push({ c: x })
+      i += raw.length
+      if (raw) continue
+    }
+    out.push({ c })
+    i++
+  }
+  return out
+}
+const at = (a: Atom[], i: number, mark: string) => [...mark].every((c, n) => char(a[i + n]) === c)
 /** Where this mark ends, or -1 if it isn't one. */
-function closing(s: string, from: number, mark: string): number {
+function closing(a: Atom[], from: number, mark: string): number {
   const start = from + mark.length
-  if (space(s[start]) || (mark === '_' && word(s[from - 1]))) return -1
+  if (!solid(a[start]) || (mark === '_' && wordy(a[from - 1]))) return -1
   // Two stars together never open an italic.
-  if (mark === '*' && (s[start] === '*' || s[from - 1] === '*')) return -1
-  for (let i = start; i < s.length; i++) {
-    if (s[i] === '\\') {
-      i++
-      continue
-    }
+  if (mark === '*' && (char(a[start]) === '*' || char(a[from - 1]) === '*')) return -1
+  for (let i = start; i < a.length; i++) {
     // Part of a bold mark, so not the end of this.
-    if (mark === '*' && s[i] === '*' && s[i + 1] === '*' && s[i + 2] !== '*') {
+    if (mark === '*' && at(a, i, '**') && char(a[i + 2]) !== '*') {
       i++
       continue
     }
-    if (!s.startsWith(mark, i) || i === start || space(s[i - 1])) continue
-    if (mark === '_' && word(s[i + 1])) continue
+    if (!at(a, i, mark) || i === start || !solid(a[i - 1])) continue
+    if (mark === '_' && wordy(a[i + 1])) continue
     // In ***both***, the last mark closes the outer one.
-    return mark === '**' && s[i + 2] === '*' ? i + 1 : i
+    return mark === '**' && char(a[i + 2]) === '*' ? i + 1 : i
   }
   return -1
 }
-function bitsOf(s: string, depth = 0): Bit[] {
+function bitsOf(a: Atom[], depth = 0): Bit[] {
   const out: Bit[] = []
   let text = ''
   const add = (b: Bit) => {
@@ -60,49 +104,34 @@ function bitsOf(s: string, depth = 0): Bit[] {
     text = ''
     out.push(b)
   }
-  scan: for (let i = 0; i < s.length;) {
-    const c = s[i]!
-    if (c === '\\' && /[\\*_~`>]/.test(s[i + 1] ?? '')) {
-      text += s[i + 1]
-      i += 2
+  scan: for (let i = 0; i < a.length;) {
+    const x = a[i]!
+    if ('bit' in x) {
+      add(x.bit)
+      i++
       continue
     }
-    if (c === '`') {
-      const end = s.indexOf('`', i + 1)
-      if (end > i + 1) {
-        add({ t: 'code', text: s.slice(i + 1, end) })
-        i = end + 1
-        continue
-      }
-    }
-    if (c === 'h' && !word(s[i - 1])) {
-      const a = address(s.slice(i, i + 1100))
-      if (a) {
-        add({ t: 'link', href: a, text: a })
-        i += a.length
-        continue
-      }
-    }
-    if (depth < DEEPEST)
+    if (depth < DEEPEST && char(x) && '*_~'.includes(x.c))
       for (const [mark, t] of MARKS) {
-        if (!s.startsWith(mark, i)) continue
-        const end = closing(s, i, mark)
+        if (!at(a, i, mark)) continue
+        const end = closing(a, i, mark)
         if (end < 0) continue
-        add({ t, bits: bitsOf(s.slice(i + mark.length, end), depth + 1) })
+        add({ t, bits: bitsOf(a.slice(i + mark.length, end), depth + 1) })
         i = end + mark.length
         continue scan
       }
-    text += c
+    text += x.c
     i++
   }
   if (text) out.push({ t: 'text', text })
   return out
 }
 export function parseTalk(s: string): Part[] {
-  const out: Part[] = []
-  for (const [i, chunk] of s.split('```').entries()) {
+  const out: Part[] = [],
+    chunks = s.split('```')
+  for (const [i, chunk] of chunks.entries()) {
     // Every other one is between two fences. A last one left open is just text.
-    if (i % 2 && s.split('```').length > i + 1) {
+    if (i % 2 && chunks.length > i + 1) {
       if (chunk.trim()) out.push({ t: 'pre', text: chunk.replace(/^\n|\n$/g, '') })
       continue
     }
@@ -111,18 +140,20 @@ export function parseTalk(s: string): Part[] {
       quote = false
     const flush = () => {
       const text = lines.join('\n').replace(/^\n+|\n+$/g, '')
-      if (text) out.push({ t: quote ? 'quote' : 'p', bits: bitsOf(text) })
+      if (text) out.push({ t: quote ? 'quote' : 'p', bits: bitsOf(atomsOf(text)) })
       lines = []
     }
     for (const l of body.split('\n')) {
-      const q = /^> ?/.exec(l)
+      // With its space, so faces like >:( are left alone.
+      const q = /^>(?: |$)/.exec(l)
       if (!!q !== quote) flush()
       quote = !!q
       lines.push(q ? l.slice(q[0].length) : l)
     }
     flush()
   }
-  return out
+  // Marks around nothing are shown as they were typed.
+  return out.length || !s ? out : [{ t: 'p', bits: [{ t: 'text', text: s }] }]
 }
 
 export interface Video {

@@ -245,6 +245,7 @@ member.put('/avatar', auth, ownLinkTo('avatar'), async (c) => {
   return c.json({ id })
 })
 member.delete('/avatar', auth, ownLinkTo('avatar'), async (c) => {
+  await limit(c)
   const me = c.get('member')
   if (!(await setAvatar(c, me.id, null, me.token_hash))) fail(401, NOT_VALID)
   return c.json({ ok: true })

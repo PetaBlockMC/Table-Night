@@ -171,7 +171,12 @@ export async function upload(
         shared,
         site,
       ],
-      avatar: [{ scope: `avatar:${member}`, max: LIMITS.avatarsPerPerson }, shared, site],
+      avatar: [
+        { scope: `avatar:${member}`, max: LIMITS.avatarsPerPerson },
+        { scope: `avatar:${campaign}`, max: LIMITS.avatarsPerCampaign },
+        shared,
+        site,
+      ],
     }[kind]
   const full = await spend(c, charges)
   if (full)

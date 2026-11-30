@@ -1160,6 +1160,10 @@ header.on-art .sheet {
   padding-left: 3.5rem;
   border-left: 3px solid var(--color-base-300);
 }
+.talk-sheet:has(.emojis, .talk-attached) {
+  height: calc(100dvh - 4rem);
+  max-height: 36rem;
+}
 .talk-said.on {
   margin-top: 0;
   padding-top: 0.25rem;
@@ -1332,10 +1336,14 @@ header.on-art .sheet {
   opacity: 1;
 }
 @media (hover: none) {
+  /* Tall enough that no two overlap. */
+  .talk-said {
+    min-height: 2.75rem;
+    padding-right: 3rem;
+  }
   .talk-delete {
     width: 2.75rem;
     height: 2.75rem;
-    margin: -0.5rem -0.5rem 0 0;
     background: none;
     opacity: 0.6;
   }
@@ -1374,6 +1382,13 @@ header.on-art .sheet {
 }
 .talk-room {
   position: relative;
+  overflow-y: auto;
+}
+.talk-room > .talk-log {
+  min-height: 5rem;
+}
+.talk-room > :not(.talk-log) {
+  flex-shrink: 0;
 }
 .talk-room.dropping::after {
   position: absolute;

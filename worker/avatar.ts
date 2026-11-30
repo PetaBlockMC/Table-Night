@@ -14,6 +14,8 @@ export async function setAvatar(c: Context<App>, member: string, avatar: string 
   ])
   if (!done!.meta.changes) return false
   const old = (was!.results[0] as { avatar: string | null }).avatar
+  // Nothing changed, so nobody needs telling.
+  if (old === avatar) return true
   c.executionCtx.waitUntil(
     Promise.all([
       old && dropPictures(c.env, [old]).catch(() => console.error(JSON.stringify({ message: 'old avatar left' }))),

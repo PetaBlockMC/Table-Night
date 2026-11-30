@@ -55,7 +55,8 @@ export function useTalk(token: string) {
     retry = 0,
     beat = 0,
     late = 0,
-    waiting = 0
+    waiting = 0,
+    calling: AbortController | undefined
 
   const last = (room: string) => logs[room]?.at(-1)?.id ?? 0
   const read = () => {
@@ -187,6 +188,11 @@ export function useTalk(token: string) {
     return true
   }
   async function attach(file: File) {
+    // Its picture comes back here if it can't be said.
+    if (pending.value) {
+      error.value = 'Your last message is still being sent.'
+      return
+    }
     error.value = refuse(file)
     if (error.value || share.value !== undefined) return
     const preview = await new Promise<string>((done) => {
@@ -196,23 +202,32 @@ export function useTalk(token: string) {
       r.readAsDataURL(file)
     })
     if (!preview) error.value = 'This picture could not be read.'
-    else if (share.value === undefined) picture.value = { file, preview }
+    else if (share.value === undefined && !pending.value) picture.value = { file, preview }
   }
   /** Sends the picture ahead of its message. False if it has to be tried again. */
   async function upload(check: string): Promise<boolean> {
     const p = picture.value!
     share.value = 0
+    const mine = (calling = new AbortController())
     error.value = ''
     try {
-      const sent = await uploadPicture(p.file, token, (n) => (share.value = n), { to: 'POST /talk/images', check })
+      const sent = await uploadPicture(p.file, token, (n) => (share.value = n), {
+        to: 'POST /talk/images',
+        check,
+        signal: mine.signal,
+      })
       picture.value = { ...p, sent }
       return true
     } catch (e) {
-      error.value = message(e)
+      if (!mine.signal.aborted) error.value = message(e)
       return false
     } finally {
       share.value = undefined
     }
+  }
+  function detach() {
+    calling?.abort()
+    picture.value = undefined
   }
   /** Says the draft, and its picture. Both stay until the server has them. */
   async function say(everywhere = false, check = '') {
@@ -272,6 +287,7 @@ export function useTalk(token: string) {
   })
   onUnmounted(() => {
     stopped = true
+    calling?.abort()
     for (const t of [retry, late, waiting]) clearTimeout(t)
     clearInterval(beat)
     ws?.close()
@@ -297,6 +313,7 @@ export function useTalk(token: string) {
     send,
     say,
     attach,
+    detach,
     look,
     watch,
   }

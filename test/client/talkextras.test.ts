@@ -180,21 +180,23 @@ describe('sending a picture', () => {
   it.each(['paste', 'drop'])('by %s: previewed, checked, sent, then said', async (how) => {
     const w = keep(await room())
     if (how === 'drop') await w.get('.talk-room').trigger('drop', drops([file()]))
-    else await w.get('textarea').trigger('paste', { clipboardData: { files: [file()] } })
+    else await w.get('textarea').trigger('paste', { clipboardData: { files: [file()], types: ['Files', 'text/html'] } })
     await until(() => expect(w.find('.talk-attached img').exists()).toBe(true))
     expect(w.get('.talk-attached img').attributes('src')).toMatch(/^data:image\/png/)
     expect(sendButton(w).attributes('disabled')).toBeDefined()
     await w.get('.check').trigger('click')
     await w.get('form.talk-say').trigger('submit')
     await flushPromises()
-    expect(upload.mock.calls[0]![3]).toEqual({ to: 'POST /talk/images', check: 'human' })
+    expect(upload.mock.calls[0]![3]).toMatchObject({ to: 'POST /talk/images', check: 'human' })
     expect(Socket.last.sent).toMatchObject([{ t: 'say', room: 'main', text: '', picture: 'q'.repeat(32) }])
     expect(w.find('.talk-attached').exists()).toBe(false)
   })
-  it('leaves pasted words alone', async () => {
+  it.each([[[]], [[file()]]])('leaves pasted words alone, even with a picture of them', async (files) => {
     const w = keep(await room()),
       e = new Event('paste', { cancelable: true, bubbles: true })
-    w.get('textarea').element.dispatchEvent(Object.assign(e, { clipboardData: { files: [] } }))
+    w.get('textarea').element.dispatchEvent(
+      Object.assign(e, { clipboardData: { files, types: ['text/plain', 'Files'] } }),
+    )
     expect(e.defaultPrevented).toBe(false)
   })
   it('refuses other files', async () => {
@@ -246,6 +248,87 @@ describe('sending a picture', () => {
     await flushPromises()
     await get({ t: 'no', error: PICTURE_GONE, key: Socket.last.sent[1].key })
     expect([!!talk.picture.value, talk.picture.value?.sent]).toEqual([true, undefined])
+  })
+})
+describe('the review', () => {
+  const attached = async (w: any) => {
+    await w.get('.talk-room').trigger('drop', drops([file()]))
+    await until(() => expect(w.find('.check').exists()).toBe(true))
+    await w.get('.check').trigger('click')
+  }
+  it('a waiting message keeps its own picture', async () => {
+    const w = keep(await room())
+    await attached(w)
+    await w.get('form.talk-say').trigger('submit')
+    await flushPromises()
+    const mine = talk.pending.value!.picture
+    await w.get('.talk-room').trigger('drop', drops([file()]))
+    await flushPromises()
+    await get({ t: 'no', error: 'Slow down a little.', key: Socket.last.sent[0].key })
+    expect(talk.picture.value).toBe(mine)
+  })
+  it('an upload can be called off', async () => {
+    const w = keep(await room())
+    await attached(w)
+    let signal: AbortSignal
+    upload.mockImplementationOnce(
+      (_f, _t, _p, o) =>
+        new Promise((_ok, no) => {
+          signal = o.signal
+          signal.addEventListener('abort', () => no(new Error('off')))
+        }),
+    )
+    await w.get('form.talk-say').trigger('submit')
+    await w.get('[aria-label="Remove picture"]').trigger('click')
+    await flushPromises()
+    expect([signal!.aborted, talk.picture.value, talk.share.value, talk.error.value]).toEqual([
+      true,
+      undefined,
+      undefined,
+      '',
+    ])
+  })
+  it('a used check is not used again', async () => {
+    const w = keep(await room())
+    await attached(w)
+    upload.mockImplementationOnce(async () => {
+      Socket.last.readyState = 3
+      return { id: 'q'.repeat(32), width: 1, height: 1 }
+    })
+    await w.get('form.talk-say').trigger('submit')
+    await flushPromises()
+    Socket.last.readyState = 1
+    await w.get('.talk-room').trigger('drop', drops([file()]))
+    await until(() => expect(w.find('.check').exists()).toBe(true))
+    expect(sendButton(w).attributes('disabled')).toBeDefined()
+  })
+  it('deleting the last message leaves a reader where they are', async () => {
+    const w = keep(await room(false, [msg({ key: 'k' }), msg({ id: 2 })])),
+      log = w.get('.talk-log').element as HTMLElement,
+      to = vi.fn()
+    log.scrollTo = to as never
+    await get({ t: 'gone', room: 'main', id: 2 })
+    await nextTick()
+    expect(to).not.toHaveBeenCalled()
+  })
+  it('escape on an enlarged picture stays there', async () => {
+    const w = keep(await room(false, [msg({ picture: { id: 'q'.repeat(32), width: 4, height: 2 } })])),
+      heard = vi.fn()
+    document.body.addEventListener('keydown', heard)
+    await w.get('.talk-picture').trigger('click')
+    await w.get('.talk-large').trigger('keydown', { key: 'Escape' })
+    expect(heard).not.toHaveBeenCalled()
+    expect(w.get('.talk-picture img').attributes('alt')).toBe('Picture from Pip')
+    document.body.removeEventListener('keydown', heard)
+  })
+  it('quoting keeps the cursor with its word', async () => {
+    const w = keep(await room()),
+      box = w.get('textarea').element
+    await w.get('textarea').setValue('hello')
+    box.setSelectionRange(5, 5)
+    await w.get('[aria-label=Quote]').trigger('click')
+    await flushPromises()
+    expect([box.value, box.selectionStart]).toEqual(['> hello', 7])
   })
 })
 describe('writing', () => {

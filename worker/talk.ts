@@ -52,6 +52,8 @@ const IDLE = 24 * 3600e3,
   FRAME = 8192,
   /** Pictures one person may have sent and not yet said. */
   HELD = 3,
+  /** How long someone's page may go on trying to send a message. */
+  RESEND = 15 * 60e3,
   /** Where a picture is: sent, said, or to be deleted. */
   [WAITING, SAID, DOOMED] = [0, 1, 2]
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,40}$/.test(v)
@@ -98,13 +100,16 @@ export class TableTalk extends DurableObject<Env> {
   /** Chats made before there were pictures get their tables too. */
   private extend() {
     if (this.rows("SELECT 1 FROM sqlite_master WHERE name = 'pictures'").length) return
+    // gone: what was deleted lately, so that sending it again after a lost connection doesn't bring it back.
     this.ctx.storage.sql.exec(`
       ALTER TABLE messages ADD COLUMN picture TEXT;
       ALTER TABLE messages ADD COLUMN width INTEGER;
       ALTER TABLE messages ADD COLUMN height INTEGER;
       CREATE INDEX messages_by_picture ON messages (picture);
       CREATE TABLE pictures (id TEXT PRIMARY KEY, member TEXT NOT NULL, dm INTEGER NOT NULL, width INTEGER NOT NULL,
-        height INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0);`)
+        height INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE gone (member TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL);
+      CREATE INDEX gone_by_key ON gone (member, key);`)
   }
 
   // ---- Where everyone is ----
@@ -256,6 +261,18 @@ export class TableTalk extends DurableObject<Env> {
         WAITING,
       )[0] ?? no(PICTURE_GONE)
     )
+  }
+  /** Deletes messages, and their pictures with them. */
+  private wipe(where: string, ...v: unknown[]) {
+    const now = Date.now()
+    this.rows('DELETE FROM gone WHERE at < ?', now - RESEND)
+    const wiped = this.rows<{ room: string; id: number; member: string; key: string; at: number }>(
+      `DELETE FROM messages WHERE ${where} RETURNING room, id, member, key, at`,
+      ...v,
+    )
+    for (const m of wiped) if (m.at > now - RESEND) this.rows('INSERT INTO gone VALUES (?, ?, ?)', m.member, m.key, now)
+    this.prune()
+    return wiped
   }
   /** Pictures nobody can see any more go. */
   private prune() {
@@ -419,7 +436,11 @@ export class TableTalk extends DurableObject<Env> {
     if (
       (m.t === 'say' || m.t === 'all') &&
       isId(m.key) &&
-      this.rows('SELECT 1 FROM messages WHERE member = ? AND key = ?', w.id, m.key).length
+      this.rows(
+        'SELECT 1 FROM messages WHERE member = ?1 AND key = ?2 UNION ALL SELECT 1 FROM gone WHERE member = ?1 AND key = ?2',
+        w.id,
+        m.key,
+      ).length
     )
       return this.send(ws, { t: 'ok', key: m.key })
     switch (m.t) {
@@ -442,12 +463,7 @@ export class TableTalk extends DurableObject<Env> {
           return no('You can only delete your own messages.')
         if (!said) return
         // Said to every room, it goes from every room.
-        const gone = this.rows<{ room: string; id: number }>(
-          'DELETE FROM messages WHERE member = ? AND key = ? RETURNING room, id',
-          said.member,
-          said.key,
-        )
-        this.prune()
+        const gone = this.wipe('member = ? AND key = ?', said.member, said.key)
         for (const [to, x] of this.people())
           for (const g of gone)
             if (x.dm || this.place(x.id) === g.room) this.send(to, { t: 'gone', room: g.room, id: g.id })
@@ -455,8 +471,7 @@ export class TableTalk extends DurableObject<Env> {
       }
       case 'clear': {
         const rooms = m.room === undefined ? this.rooms() : [this.room(m.room)]
-        for (const r of rooms) this.rows('DELETE FROM messages WHERE room = ?', r.id)
-        this.prune()
+        for (const r of rooms) this.wipe('room = ?', r.id)
         for (const [to, x] of this.people())
           for (const r of rooms)
             if (x.dm || this.place(x.id) === r.id) this.send(to, { t: 'log', room: r.id, messages: [] })
@@ -511,8 +526,7 @@ export class TableTalk extends DurableObject<Env> {
         if (r.id === MAIN) no('This room always stays.')
         this.rows('DELETE FROM rooms WHERE id = ?', r.id)
         this.rows('DELETE FROM guests WHERE room = ?', r.id)
-        this.rows('DELETE FROM messages WHERE room = ?', r.id)
-        this.prune()
+        this.wipe('room = ?', r.id)
         this.settle()
         return this.tell()
       }
@@ -576,6 +590,7 @@ export class TableTalk extends DurableObject<Env> {
   private finish() {
     this.rows('UPDATE talk SET open = 0, locked = 0')
     this.rows('DELETE FROM messages')
+    this.rows('DELETE FROM gone')
     this.rows('UPDATE pictures SET state = ?', DOOMED)
     this.rows('DELETE FROM places')
     // Message numbers never start over, so nobody is let in to more than they were. Moves end with the chat.
@@ -638,6 +653,8 @@ export class TableTalk extends DurableObject<Env> {
   async expel(member: string, forget: boolean) {
     for (const [ws, w] of this.people()) if (w.id === member) this.drop(ws, 'This private link no longer works.')
     if (!this.ready) return
+    this.rows('UPDATE pictures SET state = ? WHERE member = ? AND state = ?', DOOMED, member, WAITING)
+    this.sweepSoon()
     if (forget) {
       this.rows('DELETE FROM places WHERE member = ?', member)
       this.rows('DELETE FROM guests WHERE member = ?', member)

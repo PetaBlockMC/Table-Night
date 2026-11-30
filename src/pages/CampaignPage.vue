@@ -44,7 +44,11 @@ const BRUSHES = [
 ] as const
 
 // Someone's name or avatar changed.
-watch(talk.party, () => void refresh())
+let partyTimer = 0
+watch(talk.party, () => {
+  clearTimeout(partyTimer)
+  partyTimer = setTimeout(() => void refresh(), 1000) as unknown as number
+})
 const myself = computed(() => state.value?.members.find((m) => m.id === state.value!.me.id))
 let gone = false
 async function refresh() {
@@ -84,6 +88,7 @@ onMounted(() => {
 onUnmounted(() => {
   gone = true
   stopPass()
+  clearTimeout(partyTimer)
   void flush(true)
   document.title = 'Table Night'
   document.removeEventListener('visibilitychange', onHide)

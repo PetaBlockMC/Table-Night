@@ -158,6 +158,16 @@ async function enter(c: Context<App>, next: Next, t: string | undefined) {
   c.set('member', m)
   await next()
 }
+/** Whether the key they came with still works: it may be replaced while a request runs. */
+export async function stillIn(c: Context<App>): Promise<boolean> {
+  const row = await c.env.DB.prepare(
+    `SELECT 1 FROM members WHERE token_hash = ?1
+    UNION ALL SELECT 1 FROM email_links WHERE token_hash = ?1 AND expires > datetime('now') LIMIT 1`,
+  )
+    .bind(c.get('member').token_hash)
+    .first()
+  return !!row
+}
 export const dmOnly: MiddlewareHandler<App> = async (c, next) => {
   if (!c.get('member').is_dm) fail(403, 'Only the DM can do that.')
   await next()
