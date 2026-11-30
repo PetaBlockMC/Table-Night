@@ -1,13 +1,13 @@
 import { env, SELF } from 'cloudflare:test'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { bucket, dropUnused, markUsed } from '../../worker/pictureCleanup'
-import { hasMetadata, imager, isAnimated, sniff } from '../../worker/images'
+import { bare, imager, isAnimated, sniff } from '../../worker/images'
 import { newToken } from '../../worker/http'
 import { add, call, create, cron, DB, doc, emailLink, para, setup, state } from './helpers'
 import { animatedPng, ascii, chunk, join, sample, vp8x, webp, withChunk } from './samples'
 
-// The offline Images binding handles size and format; quality and metadata removal are checked against the real one
-// before release.
+// The offline Images binding handles size and format. The real one also applies quality, turns photos upright, and keeps
+// their metadata.
 setup()
 const MB = 1024 * 1024
 const post = async (token: string | undefined, bytes: BodyInit, headers: Record<string, string> = {}) => {
@@ -55,13 +55,18 @@ describe('reading bytes', () => {
     expect(isAnimated(webp(vp8x(0), chunk('ANIM', new Uint8Array(6))))).toBe(true)
     expect(isAnimated(webp(vp8x(0), chunk('ANMF', new Uint8Array(16))))).toBe(true)
   })
-  it('knows hidden metadata', async () => {
-    const w = await sample('image/webp')
-    expect(hasMetadata(w)).toBe(false)
-    expect(hasMetadata(withChunk(w, 'EXIF'))).toBe(true)
-    expect(hasMetadata(withChunk(w, 'XMP '))).toBe(true)
-    expect(hasMetadata(w.slice(0, w.length - 3))).toBe(true)
-    expect(hasMetadata(join(w, ascii('trailing')))).toBe(true)
+  it('keeps only what draws the picture', async () => {
+    const w = await sample('image/webp'),
+      picture = w.slice(12)
+    expect(bare(w)).toEqual(w)
+    expect(bare(withChunk(withChunk(withChunk(w, 'EXIF'), 'XMP '), 'JUNK'))).toEqual(w)
+    // Its header says what it holds: here colours, see-through parts, EXIF and XMP.
+    const kept = [chunk('ICCP', ascii('odd')), chunk('ALPH', ascii('even'))]
+    expect(bare(webp(vp8x(0x3c), ...kept, picture, chunk('EXIF', ascii('secret'))))).toEqual(
+      webp(vp8x(0x30), ...kept, picture),
+    )
+    for (const broken of [w.slice(0, w.length - 3), join(w, ascii('trailing')), await sample('image/png')])
+      expect(bare(broken)).toBeNull()
   })
 })
 
@@ -149,10 +154,18 @@ describe('uploading', () => {
     expect((await post(gm, await png())).status).toBe(400)
     expect(await rows()).toBe(1)
   })
-  it('never stores an output with metadata, or one that is not a WebP', async () => {
+  it('never stores where or when a photo was taken, which the real service keeps', async () => {
+    const w = await sample('image/webp')
+    vi.spyOn(imager, 'encode').mockResolvedValue(withChunk(withChunk(w, 'EXIF'), 'XMP '))
+    const { status, data } = await post(await create(), await png())
+    expect(status).toBe(201)
+    expect(new Uint8Array(await (await env.PICTURES.get(data.id))!.arrayBuffer())).toEqual(w)
+    expect(await DB.prepare('SELECT bytes FROM images WHERE id = ?').bind(data.id).first('bytes')).toBe(w.length)
+  })
+  it('never stores an output that is not a sound WebP', async () => {
     const gm = await create(),
       w = await sample('image/webp')
-    for (const out of [withChunk(w, 'EXIF'), withChunk(w, 'XMP '), await png()]) {
+    for (const out of [w.slice(0, w.length - 3), await png()]) {
       vi.spyOn(imager, 'encode').mockResolvedValue(out)
       expect((await post(gm, await png())).status).toBe(500)
     }

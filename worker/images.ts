@@ -24,30 +24,53 @@ export function sniff(b: Uint8Array): PictureType | null {
   return null
 }
 const view = (b: Uint8Array) => new DataView(b.buffer, b.byteOffset, b.byteLength)
-/** The names of a WebP's chunks, or null if it isn't laid out properly. */
-function webpChunks(b: Uint8Array): string[] | null {
+interface Chunk {
+  name: string
+  /** Its header, data and padding. */
+  bytes: Uint8Array
+}
+/** A WebP's chunks, or null if it isn't laid out properly. */
+function webpChunks(b: Uint8Array): Chunk[] | null {
   if (sniff(b) !== 'image/webp' || view(b).getUint32(4, true) + 8 !== b.length) return null
-  const names: string[] = []
+  const chunks: Chunk[] = []
   let i = 12
   while (i + 8 <= b.length) {
-    names.push(String.fromCharCode(...b.subarray(i, i + 4)))
-    const size = view(b).getUint32(i + 4, true)
-    i += 8 + size + (size % 2)
+    const size = view(b).getUint32(i + 4, true),
+      end = i + 8 + size + (size % 2)
+    chunks.push({ name: String.fromCharCode(...b.subarray(i, i + 4)), bytes: b.subarray(i, end) })
+    i = end
   }
-  return i === b.length ? names : null
+  return i === b.length ? chunks : null
 }
 export function isAnimated(b: Uint8Array): boolean {
   if (sniff(b) === 'image/webp')
-    return (at(b, 12, 'VP8X') && !!(b[20]! & 2)) || !!webpChunks(b)?.some((name) => name === 'ANIM' || name === 'ANMF')
+    return (
+      (at(b, 12, 'VP8X') && !!(b[20]! & 2)) || !!webpChunks(b)?.some(({ name }) => name === 'ANIM' || name === 'ANMF')
+    )
   if (sniff(b) !== 'image/png') return false
   // acTL must come before the picture data.
   for (let i = 8; i + 8 <= b.length && !at(b, i + 4, 'IDAT'); i += 12 + view(b).getUint32(i))
     if (at(b, i + 4, 'acTL')) return true
   return false
 }
-/** Where or when a photo was taken must never be published. A file we can't read counts as having it. */
-export const hasMetadata = (webp: Uint8Array): boolean =>
-  webpChunks(webp)?.some((name) => name === 'EXIF' || name === 'XMP ') ?? true
+// The picture itself: its header, colour profile, transparency and pixels.
+const DRAWN = ['VP8X', 'ICCP', 'ALPH', 'VP8 ', 'VP8L']
+/** A still WebP without where or when a photo was taken, which Cloudflare Images keeps. null if it can't be read. */
+export function bare(webp: Uint8Array): Uint8Array | null {
+  const chunks = webpChunks(webp)?.filter((c) => DRAWN.includes(c.name))
+  if (!chunks?.length) return null
+  const out = new Uint8Array(12 + chunks.reduce((n, c) => n + c.bytes.length, 0))
+  out.set(webp.subarray(0, 12))
+  view(out).setUint32(4, out.length - 8, true)
+  let i = 12
+  for (const { name, bytes } of chunks) {
+    out.set(bytes, i)
+    // Its flags promise only what is left: a colour profile and transparency.
+    if (name === 'VP8X') out[i + 8]! &= 0x30
+    i += bytes.length
+  }
+  return out
+}
 
 const stream = (b: Uint8Array) => new Response(b as BodyInit).body!
 // An object so tests can watch it.
@@ -119,6 +142,9 @@ async function check(c: Context<App>, b: Uint8Array) {
     fail(400, 'Pictures must be between 16 and 8,000 pixels a side, and at most 40 megapixels.')
 }
 
+const badOutput = (): never => {
+  throw new Error('picture output failed its check')
+}
 /** Takes a picture from the request. Only the re-encoded picture is ever stored. */
 export async function upload(c: Context<App>): Promise<{ id: string; width: number; height: number }> {
   const campaign = c.get('member').campaign_id
@@ -144,12 +170,13 @@ export async function upload(c: Context<App>): Promise<{ id: string; width: numb
     throw e
   }
   // From here on it counts: each re-encode uses the monthly allowance.
-  let out = await attempt('encode', () => imager.encode(c.env, original, 82))
-  if (out.length > PICTURE_LIMITS.stored) out = await attempt('encode', () => imager.encode(c.env, original, 60))
+  const encode = async (quality: 82 | 60) =>
+    bare(await attempt('encode', () => imager.encode(c.env, original, quality))) ?? badOutput()
+  let out = await encode(82)
+  if (out.length > PICTURE_LIMITS.stored) out = await encode(60)
   if (out.length > PICTURE_LIMITS.stored) fail(400, 'This picture is too detailed. Use a smaller version.')
-  if (sniff(out) !== 'image/webp' || hasMetadata(out)) throw new Error('picture output failed its check')
   const { format, width, height } = await attempt('info', () => imager.info(c.env, out))
-  if (format !== 'image/webp' || Math.max(width, height) > MAX_SIDE) throw new Error('picture output failed its check')
+  if (format !== 'image/webp' || Math.max(width, height) > MAX_SIDE) badOutput()
   const id = newToken()
   await c.env.PICTURES.put(id, out)
   await c.env.DB.prepare('INSERT INTO images (id, campaign_id, width, height, bytes) VALUES (?, ?, ?, ?, ?)')
