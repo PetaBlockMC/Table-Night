@@ -11,6 +11,7 @@ import {
   type TalkState,
 } from '../../shared/talk'
 import { message } from './api'
+import { useVoice } from './voice'
 import { refuse, uploadPicture, type Uploaded } from './upload'
 
 /** A picture to go with the next message. */
@@ -23,6 +24,7 @@ export interface Attached {
 }
 const CLOSED: TalkState = { t: 'state', open: false, locked: false, rooms: [], room: null }
 const REPLY = 10_000,
+  BEAT = 5000,
   OFFLINE = 'Not connected. Trying again.'
 
 /** One live connection for the whole campaign page. Comes back by itself when the network does. */
@@ -56,7 +58,13 @@ export function useTalk(token: string) {
     beat = 0,
     late = 0,
     waiting = 0,
-    calling: AbortController | undefined
+    calling: AbortController | undefined,
+    beats = 0
+  const voice = useVoice((m) => {
+    if (ws?.readyState !== WebSocket.OPEN) return false
+    ws.send(JSON.stringify(m))
+    return true
+  })
 
   const last = (room: string) => logs[room]?.at(-1)?.id ?? 0
   const read = () => {
@@ -115,7 +123,9 @@ export function useTalk(token: string) {
         ws.send(JSON.stringify(pending.value.frame))
         expect()
       }
+      const fresh = again
       again = false
+      voice.state(m.open, fresh)
     } else if (m.t === 'log') {
       logs[m.room] = m.messages
       for (const x of m.messages) heard(x.key)
@@ -137,6 +147,7 @@ export function useTalk(token: string) {
       if (list) logs[m.room] = list.filter((x) => x.id !== m.id)
     } else if (m.t === 'party') party.value++
     else if (m.t === 'ok') heard(m.key)
+    else if (m.t === 'voice' || m.t === 'unvoice' || m.t === 'sig') voice.receive(m)
     else if (m.t === 'no') {
       if (m.key && m.key === pending.value?.key) unsaid(m.error)
       else error.value = m.error
@@ -167,10 +178,12 @@ export function useTalk(token: string) {
       online.value = false
       clearTimeout(late)
       clearTimeout(waiting)
+      voice.lost()
       if (e.code === GONE) {
         if (pending.value) unsaid('Your message may not have been sent.')
         ended.value = true
         state.value = CLOSED
+        voice.end('')
         return
       }
       // A refused connection looks the same as no network, so tries grow further apart.
@@ -268,7 +281,7 @@ export function useTalk(token: string) {
     if (ws?.readyState === WebSocket.OPEN) {
       ws.send('ping')
       clearTimeout(late)
-      late = setTimeout(hangUp, REPLY) as unknown as number
+      late = setTimeout(hangUp, voice.status.value === 'on' ? BEAT : REPLY) as unknown as number
     } else if (!ws) {
       tries = 0
       connect()
@@ -281,12 +294,17 @@ export function useTalk(token: string) {
   }
   onMounted(() => {
     connect()
-    beat = setInterval(() => ws && check(), 30_000) as unknown as number
+    // In voice, a move that can't be heard of must be noticed soon.
+    beat = setInterval(
+      () => ws && (++beats % 6 === 0 || voice.status.value === 'on') && check(),
+      BEAT,
+    ) as unknown as number
     document.addEventListener('visibilitychange', wake)
     addEventListener('online', wake)
   })
   onUnmounted(() => {
     stopped = true
+    voice.leave()
     calling?.abort()
     for (const t of [retry, late, waiting]) clearTimeout(t)
     clearInterval(beat)
@@ -316,6 +334,7 @@ export function useTalk(token: string) {
     detach,
     look,
     watch,
+    voice,
   }
 }
 export type Talk = ReturnType<typeof useTalk>
