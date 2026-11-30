@@ -955,3 +955,17 @@ header.on-art .sheet {
 .updates .prose-sheet:not(.tiptap) {
   max-width: none;
 }
+/* Full-width text, but a picture keeps to its own size and one screen's height. */
+.updates .prose-sheet:not(.tiptap) figure {
+  width: fit-content;
+  max-width: min(100%, 48rem);
+}
+.updates .prose-sheet:not(.tiptap) figure img {
+  width: auto;
+  max-width: 100%;
+  max-height: 36rem;
+}
+.updates .prose-sheet:not(.tiptap) figcaption {
+  width: 0;
+  min-width: 100%;
+}
