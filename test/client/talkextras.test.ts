@@ -294,7 +294,7 @@ describe('the DM', () => {
     const press = async (text: string, ok: boolean) => {
       await w
         .findAll('button')
-        .find((b) => b.text() === text)!
+        .find((b) => (b.attributes('aria-label') ?? b.text()) === text)!
         .trigger('click')
       asking.value!.answer(ok)
       await flushPromises()
@@ -302,7 +302,7 @@ describe('the DM', () => {
     await press('Clear Crypt', false)
     expect(sent).toEqual([])
     await press('Clear Crypt', true)
-    await press('Clear every room', true)
+    await press('Clear all messages', true)
     expect(sent).toEqual([{ t: 'clear', room: 'crypt' }, { t: 'clear' }])
   })
 })

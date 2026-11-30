@@ -43,14 +43,10 @@ function ask(e: Event, m: (on: boolean) => FromClient) {
   t.send(m(on))
 }
 const gather = () => t.send({ t: 'gather', room: t.view.value, members: players.value.map((m) => m.id) })
-const clear = async (room?: string) => {
-  if (
-    await confirm(
-      room ? `Delete every message in ${t.room.value?.name}?` : 'Delete every message in every room?',
-      'Delete messages',
-    )
-  )
-    t.send({ t: 'clear', ...(room && { room }) })
+/** One room's messages, or everyone's. */
+const clear = async (r?: { id: string; name: string }) => {
+  const what = r ? `Delete every message in ${r.name}?` : 'Delete every message in every room? Rooms stay.'
+  if (await confirm(what, 'Delete messages')) t.send({ t: 'clear', ...(r && { room: r.id }) })
 }
 const closing = ref(false)
 function close() {
@@ -142,6 +138,14 @@ function close() {
               >
                 Edit</button
               ><button
+                type="button"
+                class="btn btn-sm"
+                :aria-label="`Clear ${r.name}`"
+                :disabled="!t.online.value"
+                @click="clear(r)"
+              >
+                Clear</button
+              ><button
                 v-if="r.id !== MAIN"
                 type="button"
                 class="btn btn-sm btn-ghost text-error"
@@ -192,20 +196,7 @@ function close() {
       </form>
     </section>
     <section class="space-y-2 border-t border-base-300 pt-4">
-      <h3 class="text-2xl">Chat history</h3>
-      <div class="flex flex-wrap gap-2">
-        <button type="button" class="btn btn-sm" :disabled="!t.online.value" @click="clear(t.view.value)">
-          Clear {{ t.room.value?.name ?? 'this room' }}</button
-        ><button
-          v-if="t.state.value.rooms.length > 1"
-          type="button"
-          class="btn btn-sm"
-          :disabled="!t.online.value"
-          @click="clear()"
-        >
-          Clear every room
-        </button>
-      </div>
+      <button type="button" class="btn btn-sm" :disabled="!t.online.value" @click="clear()">Clear all messages</button>
       <button v-if="!closing" type="button" class="btn btn-sm btn-ghost text-error" @click="closing = true">
         Close the chat
       </button>
