@@ -1,39 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import UpdatesPanel from './UpdatesPanel.vue'
 import RichText from './RichText.vue'
 import EmailSignup from './EmailSignup.vue'
 import RemoveGame from './RemoveGame.vue'
 import { saveIcs } from '../lib/ics'
 import { monthArt } from '../lib/realm'
-import { api, message } from '../lib/api'
+import { useRun } from '../lib/run'
+import { api } from '../lib/api'
 import { MONTHS, WEEKDAYS_LONG, pretty, weekday } from '../../shared/dates'
-import type { Game, Post, State } from '../../shared/types'
+import type { Game, State } from '../../shared/types'
 const props = defineProps<{ state: State; token: string; today: string; draftDate: string }>()
-const emit = defineEmits<{ refresh: []; mark: []; drafted: [] }>()
+const emit = defineEmits<{ refresh: []; mark: []; drafted: []; page: [id: string] }>()
 const dm = computed(() => props.state.me.isDm)
 const upcoming = computed(() => props.state.games.filter((g) => g.date >= props.today))
 const past = computed(() => props.state.games.filter((g) => g.date < props.today).length)
 const next = computed(() => upcoming.value[0])
-const busy = ref(false),
-  error = ref(''),
-  notice = ref('')
-async function run(fn: () => Promise<{ sent?: number; failed?: number; note?: string } | void>) {
-  if (busy.value) return
-  busy.value = true
-  error.value = ''
-  notice.value = ''
-  try {
-    const r = await fn()
-    if (r?.note) notice.value = r.note
-    else if (r?.sent !== undefined)
-      notice.value = `Emailed ${r.sent}${r.failed ? `; ${r.failed} could not be sent` : ''}.`
-    emit('refresh')
-  } catch (e) {
-    error.value = message(e)
-  } finally {
-    busy.value = false
-  }
-}
+const { busy, error, notice, run } = useRun(() => emit('refresh'))
 const clock = (t: string) => new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const long = (d: string) => `${WEEKDAYS_LONG[weekday(d)]}, ${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8))}`
 
@@ -95,27 +78,6 @@ const removeGame = (date: string, notify: boolean) =>
     return r
   })
 
-const post = ref<{ id?: string; title: string; body: string; notify: boolean } | null>(null)
-const editPost = (p?: Post) => {
-  post.value = { id: p?.id, title: p?.title ?? '', body: p?.body ?? '', notify: !p && !!props.state.subscribers }
-}
-const savePost = () =>
-  run(async () => {
-    const { id, ...b } = post.value!
-    const r = await api<{ sent?: number; failed?: number }>(
-      id ? 'PUT' : 'POST',
-      id ? `/dm/posts/${id}` : '/dm/posts',
-      props.token,
-      b,
-    )
-    post.value = null
-    return r
-  })
-const removePost = (p: Post) => {
-  if (confirm(`Delete "${p.title}"?`)) return run(() => api('DELETE', `/dm/posts/${p.id}`, props.token))
-}
-const when = (s: string) =>
-  new Date(s.replace(' ', 'T') + 'Z').toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
 const unmarked = computed(() => !Object.keys(props.state.availability[props.state.me.id] ?? {}).length)
 </script>
 <template>
@@ -129,49 +91,7 @@ const unmarked = computed(() => !Object.keys(props.state.availability[props.stat
     <div class="contents lg:flex lg:flex-col lg:gap-5">
       <slot />
       <div class="rock order-3 lg:order-none">
-        <section class="room p-5 sm:p-7">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-3xl">Updates</h2>
-            <button v-if="dm && !post" class="btn btn-sm" @click="editPost()">Write an update</button>
-          </div>
-          <form v-if="post" class="mt-3 space-y-3 border-2 border-primary p-4" @submit.prevent="savePost">
-            <label class="block"
-              ><span class="font-bold">Title</span
-              ><input v-model="post.title" required maxlength="100" class="input mt-1 w-full"
-            /></label>
-            <label class="block"
-              ><span class="font-bold">Update</span
-              ><textarea v-model="post.body" required maxlength="5000" rows="6" class="textarea mt-1 w-full" />
-            </label>
-            <label v-if="!post.id && state.subscribers" class="flex items-center gap-2"
-              ><input v-model="post.notify" type="checkbox" class="checkbox" /> Email
-              {{ state.subscribers }} subscriber{{ state.subscribers === 1 ? '' : 's' }}</label
-            >
-            <div class="flex gap-2">
-              <button class="btn btn-primary" :disabled="busy">{{ post.id ? 'Save' : 'Post update' }}</button><button
-                type="button"
-                class="btn btn-ghost"
-                @click="post = null"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-          <p v-if="!state.posts.length" class="mt-2">No updates yet.</p>
-          <article
-            v-for="p in state.posts"
-            :key="p.id"
-            class="mt-4 border-t border-base-300 pt-4 first-of-type:border-0"
-          >
-            <h3 class="text-2xl break-words">{{ p.title }}</h3>
-            <p class="text-sm">{{ when(p.createdAt) }}</p>
-            <RichText :text="p.body" class="mt-2 max-w-prose" />
-            <p v-if="dm" class="mt-2 flex gap-2">
-              <button class="btn btn-xs" @click="editPost(p)">Edit</button
-              ><button class="btn btn-xs btn-ghost text-error" :disabled="busy" @click="removePost(p)">Delete</button>
-            </p>
-          </article>
-        </section>
+        <UpdatesPanel :state="state" :token="token" @refresh="emit('refresh')" @page="emit('page', $event)" />
       </div>
     </div>
 
