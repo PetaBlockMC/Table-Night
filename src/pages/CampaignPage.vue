@@ -7,7 +7,7 @@ import HomePanel from '../components/HomePanel.vue'
 import NightRow from '../components/NightRow.vue'
 import ChatTab from '../components/ChatTab.vue'
 import CopyLink from '../components/CopyLink.vue'
-import RealmMap from '../components/RealmMap.vue'
+import GameInfo from '../components/GameInfo.vue'
 import { api, linkFor, message } from '../lib/api'
 import { useAvailability } from '../lib/availability'
 import { mayLeave, unsaved } from '../lib/unsaved'
@@ -193,7 +193,7 @@ const url = computed(() => linkFor('me', props.token))
   <p v-else-if="!state" class="on-art p-10 font-display text-4xl">Unrolling the map…</p>
   <div v-else class="mx-auto max-w-7xl px-4 pb-[46vh] pt-6">
     <header class="on-art flex min-h-[clamp(9rem,27vh,17rem)] flex-wrap content-end items-end justify-between gap-3">
-      <div class="min-w-0">
+      <div class="min-w-0 max-w-full">
         <form v-if="rename !== null" class="flex flex-wrap gap-2" @submit.prevent="saveName">
           <input
             v-model="rename"
@@ -211,14 +211,18 @@ const url = computed(() => linkFor('me', props.token))
         </div>
         <p v-if="renameError" role="alert" class="font-bold text-error">{{ renameError }}</p>
         <p class="mt-1 text-xl font-medium">
-          {{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}
+          {{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : ''
+          }}<template v-if="state.members.length > 1">
+            · Party: {{ state.members.map((m) => m.name + (m.isDm ? ' (DM)' : '')).join(', ') }}</template
+          >
         </p>
       </div>
       <button v-if="!state.viaEmail" class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">
         Save my private link
       </button>
+      <GameInfo class="w-full" :state="state" :token="token" @refresh="refresh" />
     </header>
-    <div v-if="showLink" class="room mt-4 max-w-2xl p-4">
+    <div v-if="showLink" class="room mt-4 p-4">
       <p class="mb-2">
         This link is your key. Bookmark it to come back, and don't share it: anyone with it can change your answers.
       </p>
@@ -260,14 +264,8 @@ const url = computed(() => linkFor('me', props.token))
       @refresh="refresh"
       @mark="go('mine')"
       @drafted="draftDate = ''"
-      ><RealmMap
-        class="order-2 lg:order-none"
-        :year="state.campaign.year"
-        :today="today"
-        :marks="marks"
-        :games="state.games"
-        @month="toMonth"
-    /></HomePanel>
+      @month="toMonth"
+    />
 
     <template v-else-if="tab === 'mine'">
       <div class="room sticky top-2 z-20 mb-5 flex flex-wrap items-center gap-2 p-2">

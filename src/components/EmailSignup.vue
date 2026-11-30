@@ -30,7 +30,7 @@ const join = () => run(() => api('POST', '/subscribe', props.token, { email: ema
 const leave = () => run(() => api('DELETE', '/subscribe', props.token))
 </script>
 <template>
-  <div class="rock">
+  <div>
     <section class="room space-y-3 p-5">
       <h2 class="text-3xl">Email updates</h2>
       <template v-if="subscription && !editing">

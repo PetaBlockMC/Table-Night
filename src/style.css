@@ -144,8 +144,6 @@ header.on-art::before {
 .leaves {
   display: flex;
   overflow-x: auto;
-  width: fit-content;
-  max-width: 100%;
   background: var(--color-base-100);
   border: 1.5px solid var(--color-base-content);
   box-shadow: 0 10px 30px -10px #000a;
@@ -902,4 +900,47 @@ section.on-art::before {
   padding: 0.75rem;
   border: 2px dashed var(--color-base-300);
   text-align: center;
+}
+
+/* ---- Home ---- */
+header.on-art .sheet {
+  color: var(--color-base-content);
+  text-shadow: none;
+}
+.next-game {
+  min-width: 0;
+  border-bottom: 1.5px solid var(--color-base-content);
+}
+.realm-game.on {
+  z-index: 1;
+  scale: 1.25;
+  filter: drop-shadow(0 0 3px #fff8e6) drop-shadow(0 0 5px #fff8e6);
+}
+/* The next game sits above the map on small screens and is its margin on wide ones. */
+.atlas {
+  display: flex;
+  flex-direction: column-reverse;
+}
+@media (min-width: 80rem) {
+  .atlas {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 22rem;
+  }
+  /* Fill the map's height without setting it: long lists scroll. */
+  .next-game {
+    border-bottom: 0;
+    border-left: 1.5px solid var(--color-base-content);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    contain: size;
+  }
+  .next-game .game-art {
+    height: 8rem;
+  }
+}
+.update-date {
+  font: italic 1.125rem var(--font-map);
+}
+.updates .prose-sheet:not(.tiptap) {
+  max-width: none;
 }

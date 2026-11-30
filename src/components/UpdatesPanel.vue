@@ -93,9 +93,9 @@ const when = (s: string) =>
   new Date(s.replace(' ', 'T') + 'Z').toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
 </script>
 <template>
-  <section class="room p-5 sm:p-7">
+  <section class="updates room p-5 sm:p-8 lg:p-10">
     <div class="flex items-center justify-between gap-2">
-      <h2 class="text-3xl">Updates</h2>
+      <h2 class="text-4xl sm:text-5xl">Updates</h2>
       <button v-if="dm && !form" class="btn btn-sm" @click="editPost()">Write an update</button>
     </div>
     <p v-if="notice" role="status" class="mt-2 font-bold">{{ notice }}</p>
@@ -136,11 +136,11 @@ const when = (s: string) =>
     </div>
     <p v-else-if="error" role="alert" class="mt-2 font-bold text-error">{{ error }}</p>
     <p v-if="!posts.length" class="mt-2">No updates yet.</p>
-    <article v-for="p in posts" :key="p.id" class="mt-4 border-t border-base-300 pt-4 first-of-type:border-0">
-      <h3 class="text-2xl break-words">{{ p.title }}</h3>
-      <p class="text-sm">{{ when(p.createdAt) }}</p>
-      <RichDoc v-if="p.doc" :doc="p.doc" class="mt-2" @page="emit('page', $event)" />
-      <RichText v-else :text="p.body" class="mt-2 max-w-prose" />
+    <article v-for="p in posts" :key="p.id" class="mt-6 border-t border-base-300 pt-6">
+      <h3 class="text-3xl break-words">{{ p.title }}</h3>
+      <p class="update-date">{{ when(p.createdAt) }}</p>
+      <RichDoc v-if="p.doc" :doc="p.doc" class="mt-2 text-xl" @page="emit('page', $event)" />
+      <RichText v-else :text="p.body" class="mt-2 text-xl" />
       <p v-if="dm" class="mt-2 flex gap-2">
         <button v-if="!form" class="btn btn-xs" @click="editPost(p)">Edit</button
         ><button class="btn btn-xs btn-ghost text-error" :disabled="busy" @click="removePost(p)">Delete</button>

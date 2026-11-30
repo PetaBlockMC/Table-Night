@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import UpdatesPanel from './UpdatesPanel.vue'
 import RichText from './RichText.vue'
 import EmailSignup from './EmailSignup.vue'
+import RealmMap from './RealmMap.vue'
 import RemoveGame from './RemoveGame.vue'
 import { saveIcs } from '../lib/ics'
 import { monthArt } from '../lib/realm'
@@ -11,21 +12,29 @@ import { api } from '../lib/api'
 import { MONTHS, WEEKDAYS_LONG, pretty, weekday } from '../../shared/dates'
 import type { Game, State } from '../../shared/types'
 const props = defineProps<{ state: State; token: string; today: string; draftDate: string }>()
-const emit = defineEmits<{ refresh: []; mark: []; drafted: []; page: [id: string] }>()
+const emit = defineEmits<{ refresh: []; mark: []; drafted: []; page: [id: string]; month: [m: number] }>()
 const dm = computed(() => props.state.me.isDm)
 const upcoming = computed(() => props.state.games.filter((g) => g.date >= props.today))
 const past = computed(() => props.state.games.filter((g) => g.date < props.today).length)
 const next = computed(() => upcoming.value[0])
+// A seal chosen on the map takes the place of the next game beside it.
+const picked = ref('')
+const shown = computed(() => props.state.games.find((g) => g.date === picked.value) ?? next.value)
+const others = computed(() => upcoming.value.filter((g) => g !== shown.value))
+const heading = computed(() =>
+  !shown.value || shown.value === next.value
+    ? 'Next game'
+    : shown.value.date < props.today
+      ? 'Past game'
+      : 'Confirmed game',
+)
+function pickGame(date: string) {
+  picked.value = picked.value === date ? '' : date
+  removing.value = ''
+}
 const { busy, error, notice, run } = useRun(() => emit('refresh'))
 const clock = (t: string) => new Date(`2000-01-01T${t}`).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const long = (d: string) => `${WEEKDAYS_LONG[weekday(d)]}, ${MONTHS[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8))}`
-
-const infoDraft = ref<string | null>(null)
-const saveInfo = () =>
-  run(async () => {
-    await api('PATCH', '/dm/campaign', props.token, { info: infoDraft.value })
-    infoDraft.value = null
-  })
 
 const game = ref<(Omit<Game, 'id'> & { notify: boolean; existing: boolean }) | null>(null),
   gameForm = ref<HTMLElement>()
@@ -87,44 +96,46 @@ const unmarked = computed(() => !Object.keys(props.state.availability[props.stat
     <p>You haven't marked any nights yet.</p>
     <button class="btn btn-primary" @click="emit('mark')">Mark my nights</button>
   </div>
-  <div class="flex flex-col gap-5 lg:grid lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
-    <div class="contents lg:flex lg:flex-col lg:gap-5">
-      <slot />
-      <div class="rock order-3 lg:order-none">
-        <UpdatesPanel :state="state" :token="token" @refresh="emit('refresh')" @page="emit('page', $event)" />
-      </div>
-    </div>
-
-    <div class="contents lg:flex lg:flex-col lg:gap-5">
-      <div class="rock order-1 lg:order-none">
-        <section class="room">
-          <img v-if="next" :src="monthArt(Number(next.date.slice(5, 7)) - 1)" alt="" class="game-art" />
+  <div class="flex flex-col gap-5">
+    <div class="rock">
+      <div class="room atlas">
+        <RealmMap
+          :year="state.campaign.year"
+          :today="today"
+          :marks="state.availability[state.me.id] ?? {}"
+          :games="state.games"
+          :selected="shown?.date"
+          @month="emit('month', $event)"
+          @pick="pickGame"
+        />
+        <section class="next-game" aria-live="polite">
+          <img v-if="shown" :src="monthArt(Number(shown.date.slice(5, 7)) - 1)" alt="" class="game-art" />
           <div class="p-5">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <h2 class="text-3xl">Next game</h2>
+              <h2 class="text-3xl">{{ heading }}</h2>
               <button v-if="dm && !game" class="btn btn-sm" @click="editGame()">Add a game</button>
             </div>
-            <template v-if="next">
-              <p class="mt-2 font-display text-4xl text-balance">{{ long(next.date) }}</p>
-              <p v-if="next.time || next.place" class="mt-1 text-xl break-words">
-                {{ next.time ? clock(next.time) : '' }}{{ next.time && next.place ? ', ' : '' }}{{ next.place }}
+            <template v-if="shown">
+              <p class="mt-2 font-display text-4xl text-balance">{{ long(shown.date) }}</p>
+              <p v-if="shown.time || shown.place" class="mt-1 text-xl break-words">
+                {{ shown.time ? clock(shown.time) : '' }}{{ shown.time && shown.place ? ', ' : '' }}{{ shown.place }}
               </p>
-              <RichText v-if="next.note" :text="next.note" class="mt-2" />
+              <RichText v-if="shown.note" :text="shown.note" class="mt-2" />
               <p class="mt-3 flex flex-wrap gap-2">
-                <button class="btn btn-sm" @click="saveIcs(next, state.campaign.name)">Add to calendar</button
+                <button class="btn btn-sm" @click="saveIcs(shown, state.campaign.name)">Add to calendar</button
                 ><template v-if="dm"
-                  ><button class="btn btn-sm" @click="editGame(next)">Edit</button
-                  ><button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="removing = next.date">
+                  ><button class="btn btn-sm" @click="editGame(shown)">Edit</button
+                  ><button class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="removing = shown.date">
                     Remove
                   </button></template
                 >
               </p>
               <RemoveGame
-                v-if="removing === next.date"
-                :date="next.date"
+                v-if="removing === shown.date"
+                :date="shown.date"
                 :subscribers="state.subscribers ?? 0"
                 :busy="busy"
-                @remove="removeGame(next.date, $event)"
+                @remove="removeGame(shown.date, $event)"
                 @keep="removing = ''"
               />
             </template>
@@ -175,10 +186,13 @@ const unmarked = computed(() => !Object.keys(props.state.availability[props.stat
                 </button>
               </div>
             </form>
-            <template v-if="upcoming.length > 1"
+            <button v-if="shown && shown !== next" class="btn btn-sm mt-3" @click="picked = ''">
+              {{ next ? 'Back to next game' : 'Close' }}
+            </button>
+            <template v-if="others.length"
               ><h3 class="mt-5 text-2xl">Also confirmed</h3>
               <ul class="mt-1 divide-y divide-base-300">
-                <li v-for="g in upcoming.slice(1)" :key="g.id" class="flex flex-wrap items-center gap-2 py-2">
+                <li v-for="g in others" :key="g.id" class="flex flex-wrap items-center gap-2 py-2">
                   <span class="min-w-0 flex-[1_1_9rem] break-words"
                     ><b>{{ pretty(g.date) }}</b
                     >{{ g.time ? ` at ${clock(g.time)}` : '' }}{{ g.place ? `, ${g.place}` : '' }}</span
@@ -207,50 +221,10 @@ const unmarked = computed(() => !Object.keys(props.state.availability[props.stat
           </div>
         </section>
       </div>
-      <div class="rock order-4 lg:order-none">
-        <section class="room p-5">
-          <div class="flex items-center justify-between gap-2">
-            <h2 class="text-3xl">Game info</h2>
-            <button v-if="dm && infoDraft === null" class="btn btn-sm" @click="infoDraft = state.campaign.info">
-              Edit
-            </button>
-          </div>
-          <form v-if="infoDraft !== null" class="mt-3 space-y-3" @submit.prevent="saveInfo">
-            <textarea
-              v-model="infoDraft"
-              maxlength="5000"
-              rows="10"
-              class="textarea w-full"
-              aria-label="Game info"
-              placeholder="Setting, house rules, what to bring, links"
-            />
-            <div class="flex gap-2">
-              <button class="btn btn-primary" :disabled="busy">Save info</button
-              ><button type="button" class="btn btn-ghost" @click="infoDraft = null">Cancel</button>
-            </div>
-          </form>
-          <RichText
-            v-else-if="state.campaign.info"
-            :text="state.campaign.info"
-            class="mt-2 max-h-96 overflow-y-auto pr-2"
-            tabindex="0"
-            role="region"
-            aria-label="Game info"
-          />
-          <p v-else class="mt-2">
-            {{ dm ? 'Add the setting, house rules and what to bring.' : 'The DM has not added any info yet.' }}
-          </p>
-          <p class="mt-3 border-t border-base-300 pt-3">
-            <b>Party:</b> {{ state.members.map((m) => m.name + (m.isDm ? ' (DM)' : '')).join(', ') }}
-          </p>
-        </section>
-      </div>
-      <EmailSignup
-        class="order-5 lg:order-none"
-        :token="token"
-        :subscription="state.subscription"
-        @refresh="emit('refresh')"
-      />
     </div>
+    <div class="rock">
+      <UpdatesPanel :state="state" :token="token" @refresh="emit('refresh')" @page="emit('page', $event)" />
+    </div>
+    <EmailSignup class="w-full" :token="token" :subscription="state.subscription" @refresh="emit('refresh')" />
   </div>
 </template>
