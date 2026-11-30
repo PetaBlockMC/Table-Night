@@ -1,0 +1,8 @@
+dist
+.wrangler
+.claude
+node_modules
+worker-configuration.d.ts
+package-lock.json
+AUDIT.md
+public

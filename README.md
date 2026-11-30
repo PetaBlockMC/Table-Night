@@ -3,15 +3,17 @@
 A D&D availability calendar: one Cloudflare Worker serving a Vue 3 / DaisyUI app and its API, stored in D1.
 
 - `npm run dev` runs locally (creates the local database)
-- `npm test` / `npm run typecheck`
-- `npm run deploy` deploys, then applies database migrations (run `npx wrangler login` first; D1 is created on first deploy)
+- `npm run check` runs the formatter check, type checks, tests and build, as CI does. `npm run format` tidies the code
+- `npm run deploy` runs those checks, applies database migrations, then deploys (run `npx wrangler login` first). Migrations go first, so write them to work with the Worker that is still live: add before you use, remove only after nothing uses it
 
 No accounts, analytics or advertising trackers. Creating a campaign, self-joining and each chat message use Cloudflare Turnstile to block bots. Calendar pages load it only when the chat is opened.
-The chat runs `@cf/deepseek-ai/deepseek-v4.1-flash-1017` on Workers AI (needs the Workers Paid plan). It receives the message, the party's names and their answers; nothing is stored except daily message totals (caps are in `worker/index.ts`). It only proposes changes; people apply them. For the DM that includes games, updates and game info; it never sends email by itself.
+The chat runs the Workers AI model named in `AI_MODEL` (needs the Workers Paid plan). It receives the message, the party's names and their answers; nothing is stored except daily message totals (caps are in `worker/quota.ts`). It only proposes changes; people apply them. For the DM that includes games, updates and game info; it never sends email by itself.
 The Worker needs a `TURNSTILE_SECRET` secret (`npx wrangler secret put TURNSTILE_SECRET`). For local development, copy `.dev.vars.example` to `.dev.vars`.
-Email updates use Cloudflare Email Sending from `no-reply@` your domain: run `npx wrangler email sending enable <domain>`, then set the sender in `worker/mail.ts` and `wrangler.jsonc`, and `PUBLIC_URL`. Signup needs a private link, Turnstile and a confirmation click; addresses are stored only for subscribers, deleted on unsubscribe, and never shown to anyone else. Each news email carries a fresh private link for its recipient: stored as a hash, valid 60 days, without DM powers, and revoked when the DM issues that player a new link.
-To self-host, set your own sitekey in `src/lib/turnstile.ts` and hostname in `wrangler.jsonc`.
+Email updates use Cloudflare Email Sending from `no-reply@` your domain: run `npx wrangler email sending enable <domain>`, then set `EMAIL_FROM`, `send_email` and `PUBLIC_URL` in `wrangler.jsonc`. Signup needs a private link, Turnstile and a confirmation click; addresses are deleted on unsubscribe, or within a day or so of the 2-day confirmation link expiring unused, and are never shown to anyone else. Each news email carries a fresh private link for its recipient: stored as a hash, valid 60 days, without DM powers, and revoked when the DM issues that player a new link.
+To self-host, set your own sitekey in `.env.production` and the values under `vars` in `wrangler.jsonc`, then run `npx wrangler d1 create dnd-calendar` once and put its id there too.
 
- Private links hold a 192-bit key after the `#`, so it never reaches server logs in a URL;
+A DM can rename players, move the calendar to another year (keeping links, emails and each year's answers) and delete the campaign. A nightly job (`worker/cleanup.ts`) deletes campaigns a full year after their year ends, with everything in them.
+
+Private links hold a 192-bit key after the `#`, so it never reaches server logs in a URL;
 only its hash is stored. A DM can replace any player's link. A lost DM link cannot be recovered.
 The shared invite code is stored readable so the DM can copy it again.

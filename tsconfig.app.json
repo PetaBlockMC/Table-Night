@@ -1,0 +1,6 @@
+{
+  // The browser: DOM types, and nothing from the Worker.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2024", "DOM", "DOM.Iterable"], "types": ["vite/client"] },
+  "include": ["src", "shared", "test/client"]
+}

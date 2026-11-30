@@ -1,0 +1,6 @@
+{
+  // The Worker: its own runtime types, and no DOM.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2024"], "types": ["@cloudflare/vitest-plugin/types"] },
+  "include": ["worker", "shared", "test/worker", "worker-configuration.d.ts"]
+}

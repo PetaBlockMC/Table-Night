@@ -13,7 +13,10 @@ export interface Pattern {
 /** weekday mode: "3rd Friday". week mode: "Friday of the 3rd calendar row" (weeks start on Sunday). */
 export function matchPattern(year: number, p: Pattern): string[] {
   return yearDates(year).filter((s) => {
-    const d = toDate(s), day = d.getUTCDate(), m = d.getUTCMonth(), wd = d.getUTCDay()
+    const d = toDate(s),
+      day = d.getUTCDate(),
+      m = d.getUTCMonth(),
+      wd = d.getUTCDay()
     if (!p.weekdays.includes(wd) || (p.months.length && !p.months.includes(m))) return false
     if (!p.ordinals.length) return true
     const total = daysInMonth(year, m)
@@ -31,10 +34,17 @@ export function matchPattern(year: number, p: Pattern): string[] {
 }
 
 /** Keeps only real changes: today onward, optionally leaving marked nights alone. */
-export function plan(dates: string[], to: (s: string) => Status | null, marks: Marks, from: string, onlyBlank: boolean): Change {
+export function plan(
+  dates: string[],
+  to: (s: string) => Status | null,
+  marks: Marks,
+  from: string,
+  onlyBlank: boolean,
+): Change {
   const out: Change = {}
   for (const s of dates) {
-    const next = to(s), now = marks[s] ?? null
+    const next = to(s),
+      now = marks[s] ?? null
     if (s < from || next === now || (onlyBlank && now)) continue
     out[s] = next
   }
@@ -42,9 +52,17 @@ export function plan(dates: string[], to: (s: string) => Status | null, marks: M
 }
 
 /** Repeats the Sunday-Saturday week containing `source` every `every` weeks through the year's end. */
-export function copyWeek(year: number, source: string, every: number, marks: Marks, from: string, onlyBlank: boolean): Change {
+export function copyWeek(
+  year: number,
+  source: string,
+  every: number,
+  marks: Marks,
+  from: string,
+  onlyBlank: boolean,
+): Change {
   const start = addDays(source, -weekday(source))
-  const dates: string[] = [], src: Record<string, string> = {}
+  const dates: string[] = [],
+    src: Record<string, string> = {}
   for (let w = every; w <= 53; w += every)
     for (let i = 0; i < 7; i++) {
       const s = addDays(start, w * 7 + i)
@@ -53,5 +71,11 @@ export function copyWeek(year: number, source: string, every: number, marks: Mar
       src[s] = addDays(start, i)
     }
   // Blank source nights copy nothing, so they never erase an answer.
-  return plan(dates.filter((s) => marks[src[s]!]), (s) => marks[src[s]!] ?? null, marks, from, onlyBlank)
+  return plan(
+    dates.filter((s) => marks[src[s]!]),
+    (s) => marks[src[s]!] ?? null,
+    marks,
+    from,
+    onlyBlank,
+  )
 }

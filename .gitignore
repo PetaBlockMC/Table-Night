@@ -3,4 +3,5 @@ dist
 .wrangler
 .dev.vars
 .env*
+!.env.production
 worker-configuration.d.ts

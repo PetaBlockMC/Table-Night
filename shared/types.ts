@@ -11,16 +11,37 @@ export interface Prefs {
   /** Players needed besides the DM. 0 means everyone. */
   minPlayers: number
 }
-export interface Member { id: string; name: string; isDm: boolean }
+export interface Member {
+  id: string
+  name: string
+  isDm: boolean
+}
 export type Marks = Record<string, Status>
 export interface Campaign {
-  id: string; name: string; year: number; openJoin: boolean; prefs: Prefs; info: string
+  id: string
+  name: string
+  year: number
+  openJoin: boolean
+  prefs: Prefs
+  info: string
   /** Only sent to the DM. */
   joinCode?: string
 }
-export interface Game { id: string; date: string; time: string; place: string; note: string }
-export interface Post { id: string; title: string; body: string; createdAt: string }
+export interface Game {
+  id: string
+  date: string
+  time: string
+  place: string
+  note: string
+}
+export interface Post {
+  id: string
+  title: string
+  body: string
+  createdAt: string
+}
 export interface State {
+  /** Soonest first. */
   games: Game[]
   posts: Post[]
   /** Opened from an emailed link, which expires and never carries DM powers. */
@@ -35,7 +56,13 @@ export interface State {
   availability: Record<string, Marks>
 }
 export const CADENCES: Record<Cadence, string> = {
-  weekly: 'Every week', biweekly: 'Every 2 weeks', triweekly: 'Every 3 weeks',
-  fourweekly: 'Every 4 weeks', monthly: 'Once a month',
+  weekly: 'Every week',
+  biweekly: 'Every 2 weeks',
+  triweekly: 'Every 3 weeks',
+  fourweekly: 'Every 4 weeks',
+  monthly: 'Once a month',
 }
 export const MAX_MEMBERS = 20
+/** Choices offered for the settings, and the only ones the server accepts. */
+export const START_FLEX: readonly number[] = [0, 3, 7, 14]
+export const MAX_MIN_PLAYERS = 10

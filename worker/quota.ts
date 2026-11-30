@@ -1,0 +1,53 @@
+import type { Context } from 'hono'
+import type { App } from './http'
+
+export const LIMITS = {
+  chatPerCampaign: 100,
+  chatPerSite: 500,
+  signupsPerCampaign: 30,
+  signupsPerPerson: 3,
+  newsPerCampaign: 10,
+  emailsPerSite: 500,
+}
+/** Every email and every chat message, across the whole site. */
+export const ALL_EMAIL = 'email:*',
+  ALL_CHAT = '*'
+export interface Charge {
+  scope: string
+  max: number
+  n?: number
+}
+
+const today = () => new Date().toISOString().slice(0, 10)
+
+/** Adds n to today's total only if that stays within max. A refusal changes nothing. */
+async function take(c: Context<App>, { scope, max, n = 1 }: Charge): Promise<boolean> {
+  const row = await c.env.DB.prepare(
+    `INSERT INTO chat_usage (scope, day, count) SELECT ?1, ?2, ?3 WHERE ?3 <= ?4
+    ON CONFLICT (scope, day) DO UPDATE SET count = count + ?3 WHERE count + ?3 <= ?4 RETURNING count`,
+  )
+    .bind(scope, today(), n, max)
+    .first()
+  return row !== null
+}
+export async function refund(c: Context<App>, charges: Pick<Charge, 'scope' | 'n'>[]) {
+  if (!charges.length) return
+  await c.env.DB.batch(
+    charges.map(({ scope, n = 1 }) =>
+      c.env.DB.prepare('UPDATE chat_usage SET count = max(0, count - ?3) WHERE scope = ?1 AND day = ?2').bind(
+        scope,
+        today(),
+        n,
+      ),
+    ),
+  )
+}
+/** Takes every charge or none. Returns the scope that was full, or null. */
+export async function spend(c: Context<App>, charges: Charge[]): Promise<string | null> {
+  for (const [i, x] of charges.entries()) {
+    if (await take(c, x)) continue
+    await refund(c, charges.slice(0, i))
+    return x.scope
+  }
+  return null
+}

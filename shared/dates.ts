@@ -12,14 +12,32 @@ export const monthDates = (y: number, m: number) =>
   Array.from({ length: daysInMonth(y, m) }, (_, i) => make(y, m, i + 1))
 export const yearDates = (y: number) => Array.from({ length: 12 }, (_, m) => monthDates(y, m)).flat()
 export const addMonths = (s: string, n: number) => {
-  const d = toDate(s), y = d.getUTCFullYear(), m = d.getUTCMonth() + n
+  const d = toDate(s),
+    y = d.getUTCFullYear(),
+    m = d.getUTCMonth() + n
   const first = new Date(Date.UTC(y, m, 1))
-  return make(first.getUTCFullYear(), first.getUTCMonth(),
-    Math.min(d.getUTCDate(), daysInMonth(first.getUTCFullYear(), first.getUTCMonth())))
+  return make(
+    first.getUTCFullYear(),
+    first.getUTCMonth(),
+    Math.min(d.getUTCDate(), daysInMonth(first.getUTCFullYear(), first.getUTCMonth())),
+  )
 }
 export const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 export const WEEKDAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+export const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
 export const pretty = (s: string) => {
   const d = toDate(s)
   return `${WEEKDAYS[d.getUTCDay()]}, ${MONTHS[d.getUTCMonth()]!.slice(0, 3)} ${d.getUTCDate()}`

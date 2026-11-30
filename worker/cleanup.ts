@@ -1,0 +1,10 @@
+/** Runs nightly. Deletes what is no longer needed, so nothing has to scan for it while someone waits. */
+export async function cleanup(env: Env, now = new Date()) {
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM subscribers WHERE active = 0 AND confirm_expires <= datetime('now')"),
+    env.DB.prepare("DELETE FROM email_links WHERE expires <= datetime('now')"),
+    env.DB.prepare('DELETE FROM chat_usage WHERE day < ?').bind(now.toISOString().slice(0, 10)),
+    // A full year after a campaign's year ends. Everything inside it goes too (ON DELETE CASCADE).
+    env.DB.prepare('DELETE FROM campaigns WHERE year < ?').bind(now.getUTCFullYear() - 1),
+  ])
+}

@@ -6,9 +6,11 @@
   "scripts": {
     "dev": "wrangler d1 migrations apply DB --local && vite",
     "build": "vite build",
-    "typecheck": "wrangler types && vue-tsc --noEmit",
+    "typecheck": "wrangler types && vue-tsc --noEmit -p tsconfig.app.json && vue-tsc --noEmit -p tsconfig.worker.json",
     "test": "vitest run",
-    "deploy": "npm run build && wrangler deploy && wrangler d1 migrations apply DB --remote"
+    "format": "prettier --write .",
+    "check": "prettier --check . && npm run typecheck && npm test && npm run build",
+    "deploy": "npm run check && wrangler d1 migrations apply DB --remote && wrangler deploy"
   },
   "dependencies": {
     "@fontsource/alegreya-sans": "^5.3.0",
@@ -22,7 +24,10 @@
     "@cloudflare/vitest-plugin": "^1.10.1",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-vue": "^6.0.11",
+    "@vue/test-utils": "^2.6.0",
     "daisyui": "^5.8.3",
+    "happy-dom": "^21.0.4",
+    "prettier": "^3.10.1",
     "tailwindcss": "^4.3.5",
     "typescript": "5.9",
     "vite": "^8.4.0",
