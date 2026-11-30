@@ -183,15 +183,15 @@ const url = computed(() => linkFor('me', props.token))
 
     <template v-else-if="tab === 'nights'">
       <p class="room mb-5 p-4 text-xl">{{ everyoneCount ? `Everyone can play on ${everyoneCount} night${everyoneCount === 1 ? '' : 's'}.` : 'No night works for everyone yet.' }}<template v-if="waiting.length"> Waiting on {{ waiting.join(', ') }}.</template></p>
-      <div class="mb-6 grid items-start gap-5 lg:grid-cols-2">
-        <div class="rock"><section class="room p-5"><h2 class="text-3xl">Suggested sessions</h2>
+      <div class="mb-6 grid gap-5 lg:grid-cols-2">
+        <div class="rock"><section class="room flex h-full max-h-[43rem] flex-col p-5"><h2 class="text-3xl">Suggested sessions</h2>
           <p class="mb-3">{{ CADENCES[state.campaign.prefs.cadence] }}, starting around {{ pretty(state.campaign.prefs.startDate) }}</p>
-          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="s in schedule" :key="s.ideal" class="py-2"><NightRow v-if="s.night" :night="s.night" :size="state.members.length" :confirmed="confirmed.has(s.night.date)"><button v-if="state.me.isDm && !confirmed.has(s.night.date)" class="btn btn-sm" @click="draftGame(s.night.date)">Confirm</button></NightRow><p v-else class="py-1 pl-[4.25rem]">Around {{ pretty(s.ideal) }}: no night works yet</p></li></ol>
+          <ol class="min-h-0 flex-1 divide-y divide-base-300 overflow-y-auto"><li v-for="s in schedule" :key="s.ideal" class="py-2"><NightRow v-if="s.night" :night="s.night" :size="state.members.length" :confirmed="confirmed.has(s.night.date)"><button v-if="state.me.isDm && !confirmed.has(s.night.date)" class="btn btn-sm" @click="draftGame(s.night.date)">Confirm</button></NightRow><p v-else class="py-1 pl-[4.25rem]">Around {{ pretty(s.ideal) }}: no night works yet</p></li></ol>
           <p v-if="!schedule.length">No sessions left to plan this year.</p></section></div>
-        <div class="rock"><section class="room p-5"><h2 class="text-3xl">Best nights</h2><p class="mb-3">Nights with the DM and at least the players needed</p>
+        <div class="rock"><section class="room flex h-full max-h-[43rem] flex-col p-5"><h2 class="text-3xl">Best nights</h2><p class="mb-3">Nights with the DM and at least the players needed</p>
           <p v-if="!best.length">None yet. {{ state.members.length < 2 ? 'Add players to start comparing nights.' : 'Nights appear here as people answer.' }}</p>
-          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="n in best.slice(0, limit)" :key="n.date" class="py-2"><NightRow :night="n" :size="state.members.length" :confirmed="confirmed.has(n.date)"><button v-if="state.me.isDm && !confirmed.has(n.date)" class="btn btn-sm" @click="draftGame(n.date)">Confirm</button></NightRow></li></ol>
-          <button v-if="best.length > limit" class="btn btn-sm mt-3" @click="limit += 20">Show more</button></section></div>
+          <ol class="min-h-0 flex-1 divide-y divide-base-300 overflow-y-auto"><li v-for="n in best.slice(0, limit)" :key="n.date" class="py-2"><NightRow :night="n" :size="state.members.length" :confirmed="confirmed.has(n.date)"><button v-if="state.me.isDm && !confirmed.has(n.date)" class="btn btn-sm" @click="draftGame(n.date)">Confirm</button></NightRow></li></ol>
+          <button v-if="best.length > limit" class="btn btn-sm mt-3 self-start" @click="limit += 20">Show more</button></section></div>
       </div>
       <div class="room mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 p-3"><span class="flex items-center gap-2"><span class="cell full !w-9">8<i>{{ state.members.length }}</i></span>Everyone</span><span class="flex items-center gap-2"><span class="cell most !w-9">8</span>Enough to play</span><span class="flex items-center gap-2"><span class="cell chosen !w-9">8</span>Suggested session</span><span>The small number is how many can come.</span></div>
       <div v-if="picked && rated[picked]" class="room sticky top-2 z-20 mb-4 flex items-center justify-between gap-3 p-3"><NightRow :night="rated[picked]!" :size="state.members.length" :confirmed="confirmed.has(picked)"><button v-if="state.me.isDm && !confirmed.has(picked)" class="btn btn-sm" @click="draftGame(picked)">Confirm</button></NightRow><button class="btn btn-sm" @click="picked = ''">Close</button></div>
