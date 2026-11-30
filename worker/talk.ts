@@ -6,13 +6,16 @@ import {
   MAX_ROOM_NAME,
   MAX_ROOMS,
   MAX_TALK,
+  PICTURE_GONE,
   PROTOCOL,
   type FromClient,
   type FromServer,
   type TalkMessage,
+  type TalkPicture,
   type TalkState,
 } from '../shared/talk'
 import { MAX_MEMBERS } from '../shared/types'
+import { dropPictures, keepPictures } from './pictureCleanup'
 
 interface Who {
   id: string
@@ -46,7 +49,11 @@ const IDLE = 24 * 3600e3,
   BUSY = 60,
   /** People a room, or the list of who is where, may hold. Some may have left the party since. */
   CROWD = MAX_MEMBERS * 2,
-  FRAME = 8192
+  FRAME = 8192,
+  /** Pictures one person may have sent and not yet said. */
+  HELD = 3,
+  /** Where a picture is: sent, said, or to be deleted. */
+  [WAITING, SAID, DOOMED] = [0, 1, 2]
 const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,40}$/.test(v)
 const line = (v: unknown, max: number) => {
   const s = typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim() : ''
@@ -64,6 +71,7 @@ export class TableTalk extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.ready = !!this.rows("SELECT 1 FROM sqlite_master WHERE name = 'messages'").length
+    if (this.ready) this.extend()
     // Answered without waking this up.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
   }
@@ -85,6 +93,18 @@ export class TableTalk extends DurableObject<Env> {
       CREATE TABLE messages (id INTEGER NOT NULL, room TEXT NOT NULL, member TEXT NOT NULL, name TEXT NOT NULL,
         dm INTEGER NOT NULL, shout INTEGER NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, key TEXT NOT NULL, PRIMARY KEY (room, id), UNIQUE (member, key, room));`)
     this.ready = true
+    this.extend()
+  }
+  /** Chats made before there were pictures get their tables too. */
+  private extend() {
+    if (this.rows("SELECT 1 FROM sqlite_master WHERE name = 'pictures'").length) return
+    this.ctx.storage.sql.exec(`
+      ALTER TABLE messages ADD COLUMN picture TEXT;
+      ALTER TABLE messages ADD COLUMN width INTEGER;
+      ALTER TABLE messages ADD COLUMN height INTEGER;
+      CREATE INDEX messages_by_picture ON messages (picture);
+      CREATE TABLE pictures (id TEXT PRIMARY KEY, member TEXT NOT NULL, dm INTEGER NOT NULL, width INTEGER NOT NULL,
+        height INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0);`)
   }
 
   // ---- Where everyone is ----
@@ -170,6 +190,9 @@ export class TableTalk extends DurableObject<Env> {
       dm: !!m.dm,
       all: !!m.shout,
       text: m.text as string,
+      ...(m.picture !== null && {
+        picture: { id: m.picture as string, width: m.width as number, height: m.height as number },
+      }),
       at: m.at as number,
       ...(m.member === w.id && { key: m.key as string }),
     }
@@ -221,13 +244,60 @@ export class TableTalk extends DurableObject<Env> {
     recent.push(now)
     return false
   }
-  private say(w: Who, rooms: RoomRow[], text: string, key: unknown, shout: boolean) {
+  /** A picture they sent and haven't used. */
+  private picture(w: Who, id: unknown): TalkPicture | null {
+    if (id === undefined) return null
+    return (
+      this.rows<TalkPicture & Row>(
+        'SELECT id, width, height FROM pictures WHERE id = ? AND member = ? AND dm = ? AND state = ?',
+        typeof id === 'string' ? id : '',
+        w.id,
+        Number(w.dm),
+        WAITING,
+      )[0] ?? no(PICTURE_GONE)
+    )
+  }
+  /** Pictures nobody can see any more go. */
+  private prune() {
+    this.rows(
+      `UPDATE pictures SET state = ? WHERE state = ? AND id NOT IN (SELECT picture FROM messages WHERE picture IS NOT NULL)`,
+      DOOMED,
+      SAID,
+    )
+    this.sweepSoon()
+  }
+  private sweepSoon() {
+    // Not until the change that called for it is done.
+    this.ctx.waitUntil(Promise.resolve().then(() => this.sweep()))
+  }
+  /** Deletes what is doomed. Whatever fails is tried again, and the nightly job would find it in the end. */
+  private async sweep() {
+    if (!this.ready) return
+    const ids = this.rows<{ id: string }>('SELECT id FROM pictures WHERE state = ?', DOOMED).map((p) => p.id)
+    if (!ids.length) return
+    try {
+      await dropPictures(this.env, ids)
+      if (this.ready)
+        this.rows('DELETE FROM pictures WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids))
+    } catch (e) {
+      console.error(JSON.stringify({ message: 'chat pictures not deleted yet', error: String(e) }))
+      // An open chat has an alarm of its own.
+      if (this.ready && !this.talk.open) await this.ctx.storage.setAlarm(Date.now() + CHECK)
+    }
+  }
+  private say(w: Who, rooms: RoomRow[], m: Record<string, unknown>, shout: boolean) {
+    const { key } = m,
+      pic = this.picture(w, m.picture),
+      text = pic && typeof m.text === 'string' && !m.text.trim() ? '' : line(m.text, MAX_TALK)
     if (!isId(key)) return no('That message could not be read.')
     const now = Date.now()
     if (this.busy(this.said, w, 15)) no('Slow down a little.')
+    if (pic) this.rows('UPDATE pictures SET state = ? WHERE id = ?', SAID, pic.id)
+    let trimmed = false
     for (const r of rooms) {
-      const m = this.rows<Row>(
-        `INSERT INTO messages (id, room, member, name, dm, shout, text, at, key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      const made = this.rows<Row>(
+        `INSERT INTO messages (id, room, member, name, dm, shout, text, at, key, picture, width, height)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         RETURNING *`,
         r.said + 1,
         r.id,
@@ -238,16 +308,21 @@ export class TableTalk extends DurableObject<Env> {
         text,
         now,
         key,
+        pic?.id ?? null,
+        pic?.width ?? null,
+        pic?.height ?? null,
       )[0]!
       this.rows('UPDATE rooms SET said = said + 1 WHERE id = ?', r.id)
-      this.rows(
-        'DELETE FROM messages WHERE room = ?1 AND id <= (SELECT id FROM messages WHERE room = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2)',
+      const old = this.rows<{ picture: string | null }>(
+        'DELETE FROM messages WHERE room = ?1 AND id <= (SELECT id FROM messages WHERE room = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2) RETURNING picture',
         r.id,
         KEPT,
       )
+      trimmed ||= old.some((x) => x.picture)
       for (const [ws, to] of this.people())
-        if (to.dm || this.place(to.id) === r.id) this.send(ws, { t: 'msg', message: this.message(m, to) })
+        if (to.dm || this.place(to.id) === r.id) this.send(ws, { t: 'msg', message: this.message(made, to) })
     }
+    if (trimmed) this.prune()
     this.rows('UPDATE talk SET active = ?', now)
   }
 
@@ -337,7 +412,7 @@ export class TableTalk extends DurableObject<Env> {
   }
 
   private act(ws: WebSocket, w: Who, m: Record<string, unknown>) {
-    if (!w.dm && m.t !== 'say' && m.t !== 'go') no('Only the DM can do that.')
+    if (!w.dm && !['say', 'go', 'del'].includes(m.t as string)) no('Only the DM can do that.')
     if (m.t === 'open') return this.start()
     if (!this.talk.open) no('The chat is closed.')
     // The same key again is the same message, sent again after a lost connection.
@@ -352,10 +427,41 @@ export class TableTalk extends DurableObject<Env> {
         const r = this.room(m.room)
         // Someone moved while typing must not say it to the wrong people.
         if (!w.dm && this.place(w.id) !== r.id) no('You are in another room now. Nothing was sent.')
-        return this.say(w, [r], line(m.text, MAX_TALK), m.key, false)
+        return this.say(w, [r], m, false)
       }
       case 'all':
-        return this.say(w, this.rooms(), line(m.text, MAX_TALK), m.key, true)
+        return this.say(w, this.rooms(), m, true)
+      case 'del': {
+        const r = this.room(m.room),
+          said = this.rows<{ member: string; dm: number; key: string }>(
+            'SELECT member, dm, key FROM messages WHERE room = ? AND id = ?',
+            r.id,
+            typeof m.id === 'number' ? m.id : -1,
+          )[0]
+        if (!w.dm && (!said || said.dm || said.member !== w.id || this.place(w.id) !== r.id))
+          return no('You can only delete your own messages.')
+        if (!said) return
+        // Said to every room, it goes from every room.
+        const gone = this.rows<{ room: string; id: number }>(
+          'DELETE FROM messages WHERE member = ? AND key = ? RETURNING room, id',
+          said.member,
+          said.key,
+        )
+        this.prune()
+        for (const [to, x] of this.people())
+          for (const g of gone)
+            if (x.dm || this.place(x.id) === g.room) this.send(to, { t: 'gone', room: g.room, id: g.id })
+        return
+      }
+      case 'clear': {
+        const rooms = m.room === undefined ? this.rooms() : [this.room(m.room)]
+        for (const r of rooms) this.rows('DELETE FROM messages WHERE room = ?', r.id)
+        this.prune()
+        for (const [to, x] of this.people())
+          for (const r of rooms)
+            if (x.dm || this.place(x.id) === r.id) this.send(to, { t: 'log', room: r.id, messages: [] })
+        return
+      }
       case 'go': {
         const r = this.room(m.room)
         if (w.dm) return
@@ -406,6 +512,7 @@ export class TableTalk extends DurableObject<Env> {
         this.rows('DELETE FROM rooms WHERE id = ?', r.id)
         this.rows('DELETE FROM guests WHERE room = ?', r.id)
         this.rows('DELETE FROM messages WHERE room = ?', r.id)
+        this.prune()
         this.settle()
         return this.tell()
       }
@@ -469,25 +576,63 @@ export class TableTalk extends DurableObject<Env> {
   private finish() {
     this.rows('UPDATE talk SET open = 0, locked = 0')
     this.rows('DELETE FROM messages')
+    this.rows('UPDATE pictures SET state = ?', DOOMED)
     this.rows('DELETE FROM places')
     // Message numbers never start over, so nobody is let in to more than they were. Moves end with the chat.
     this.rows('DELETE FROM guests WHERE moved = 1')
     void this.ctx.storage.deleteAlarm()
+    this.sweepSoon()
     this.tell()
   }
   /** Closes a chat someone forgot to. */
   override async alarm() {
     const { open, active } = this.talk
-    if (!open) return
+    if (!open) return this.sweep()
     if (Date.now() - active >= IDLE) return this.finish()
     // Set first, so trouble reaching the database can't stop the next one.
     await this.ctx.storage.setAlarm(Math.min(active + IDLE, Date.now() + CHECK))
     await this.check()
+    await this.sweep()
+    const ids = this.ready
+      ? this.rows<{ id: string }>('SELECT id FROM pictures WHERE state = ?', SAID).map((p) => p.id)
+      : []
+    if (ids.length) await keepPictures(this.env, ids)
   }
 
   // ---- Called by the Worker when the party changes ----
   async rename(member: string, name: string) {
     for (const [ws, w] of this.people()) if (w.id === member) ws.serializeAttachment({ ...w, name })
+    await this.party()
+  }
+  /** Names or avatars changed. */
+  async party() {
+    for (const [ws] of this.people()) this.send(ws, { t: 'party' })
+  }
+  async isOpen(): Promise<boolean> {
+    return !!this.talk.open
+  }
+  /** A picture someone sent, until they say it. False if the chat closed meanwhile. */
+  async hold(member: string, dm: boolean, p: TalkPicture): Promise<boolean> {
+    if (!this.talk.open) return false
+    this.rows(
+      'INSERT INTO pictures (id, member, dm, width, height) VALUES (?, ?, ?, ?, ?)',
+      p.id,
+      member,
+      Number(dm),
+      p.width,
+      p.height,
+    )
+    this.rows(
+      `UPDATE pictures SET state = ?1 WHERE id IN
+      (SELECT id FROM pictures WHERE member = ?2 AND dm = ?3 AND state = ?4 ORDER BY rowid DESC LIMIT -1 OFFSET ?5)`,
+      DOOMED,
+      member,
+      Number(dm),
+      WAITING,
+      HELD,
+    )
+    this.sweepSoon()
+    return true
   }
   /** Their link changed, or they left. An open connection must not outlive it. */
   async expel(member: string, forget: boolean) {

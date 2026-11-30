@@ -18,6 +18,8 @@ export interface Member {
   id: string
   name: string
   isDm: boolean
+  /** The id of their chosen picture. */
+  avatar?: string
 }
 export type Marks = Record<string, Status>
 export interface Campaign {

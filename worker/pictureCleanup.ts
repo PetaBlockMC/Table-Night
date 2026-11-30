@@ -9,12 +9,27 @@ export const bucket = {
     for (let i = 0; i < ids.length; i += R2_BATCH) await env.PICTURES.delete(ids.slice(i, i + R2_BATCH))
   },
 }
+/** Deletes pictures for good. The rows go first and are final. */
+export async function dropPictures(env: Env, ids: string[]) {
+  if (!ids.length) return
+  await env.DB.prepare('DELETE FROM images WHERE id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(ids))
+    .run()
+  await bucket.remove(env, ids)
+}
+export const keepPictures = (env: Env, ids: string[]) =>
+  env.DB.prepare("UPDATE images SET last_used = datetime('now') WHERE id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify(ids))
+    .run()
 const SOURCES = {
   posts: 'SELECT rowid AS n, doc, NULL AS cover FROM posts WHERE doc IS NOT NULL AND rowid > ?',
   pages: 'SELECT rowid AS n, doc, cover FROM wiki_pages WHERE rowid > ?',
 }
-/** Marks every picture found in a saved document, or used as a cover, as used now. False if any can't be read. */
+/** Marks every picture found in a saved document, or used as a cover or avatar, as used now. False if any can't be read. */
 export async function markUsed(env: Env): Promise<boolean> {
+  await env.DB.prepare(
+    "UPDATE images SET last_used = datetime('now') WHERE id IN (SELECT avatar FROM members WHERE avatar IS NOT NULL)",
+  ).run()
   for (const query of Object.values(SOURCES)) {
     let after = 0
     for (;;) {
@@ -28,12 +43,7 @@ export async function markUsed(env: Env): Promise<boolean> {
         for (const id of pictureIds(doc)) ids.add(id)
         if (r.cover) ids.add(r.cover)
       }
-      if (ids.size)
-        await env.DB.prepare(
-          "UPDATE images SET last_used = datetime('now') WHERE id IN (SELECT value FROM json_each(?))",
-        )
-          .bind(JSON.stringify([...ids]))
-          .run()
+      if (ids.size) await keepPictures(env, [...ids])
       if (results.length < PAGE) break
       after = results.at(-1)!.n
     }

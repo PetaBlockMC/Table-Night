@@ -22,7 +22,8 @@ import {
   type App,
 } from '../http'
 import { upload } from '../images'
-import { bucket } from '../pictureCleanup'
+import { setAvatar } from '../avatar'
+import { bucket, dropPictures } from '../pictureCleanup'
 import { notify } from '../notify'
 import { tellTalk } from '../talk'
 
@@ -193,7 +194,15 @@ dm.patch('/members/:id', async (c) => {
   await tellTalk(c.env, c.get('member').campaign_id, (t) => t.rename(id, name))
   return c.json({ ok: true })
 })
+dm.delete('/members/:id/avatar', async (c) => {
+  if (!(await setAvatar(c, c.req.param('id'), null))) fail(404, 'That player is no longer in the party.')
+  return c.json({ ok: true })
+})
 dm.delete('/members/:id', async (c) => {
+  // Gone with them, if they are in the party at all.
+  const gone = await c.env.DB.prepare('SELECT avatar FROM members WHERE id = ? AND campaign_id = ? AND is_dm = 0')
+    .bind(c.req.param('id'), c.get('member').campaign_id)
+    .first<{ avatar: string | null }>()
   // Their answers, email address and emailed links go with them (ON DELETE CASCADE).
   const r = await c.env.DB.prepare('DELETE FROM members WHERE id = ? AND campaign_id = ? AND is_dm = 0')
     .bind(c.req.param('id'), c.get('member').campaign_id)
@@ -201,6 +210,8 @@ dm.delete('/members/:id', async (c) => {
   if (!r.meta.changes) fail(404, 'That player is no longer in the party.')
   const id = c.req.param('id')
   await tellTalk(c.env, c.get('member').campaign_id, (t) => t.expel(id, true))
+  // The nightly job finishes this if it fails.
+  if (gone?.avatar) c.executionCtx.waitUntil(dropPictures(c.env, [gone.avatar]).catch(() => {}))
   return c.json({ ok: true })
 })
 /** Moves the whole party to another year. Nothing is deleted, so moving back shows the old year again. */

@@ -70,7 +70,7 @@ export async function loadState(c: Context<App>, docs = false): Promise<State> {
   const year = [`${k.year}-01-01`, `${k.year}-12-31`]
   const [members, marks, games, posts, sub, subs] = await c.env.DB.batch([
     c.env.DB.prepare(
-      'SELECT id, name, is_dm FROM members WHERE campaign_id = ? ORDER BY is_dm DESC, created_at, name',
+      'SELECT id, name, is_dm, avatar FROM members WHERE campaign_id = ? ORDER BY is_dm DESC, created_at, name',
     ).bind(k.id),
     c.env.DB.prepare(
       'SELECT a.member_id, a.date, a.status FROM availability a JOIN members m ON m.id = a.member_id WHERE m.campaign_id = ? AND a.date BETWEEN ? AND ?',
@@ -113,7 +113,12 @@ export async function loadState(c: Context<App>, docs = false): Promise<State> {
     campaign,
     availability,
     me: { id: me.id, name: me.name, isDm: !!me.is_dm },
-    members: ((members?.results ?? []) as MemberRow[]).map((m) => ({ id: m.id, name: m.name, isDm: !!m.is_dm })),
+    members: ((members?.results ?? []) as (MemberRow & { avatar: string | null })[]).map((m) => ({
+      id: m.id,
+      name: m.name,
+      isDm: !!m.is_dm,
+      ...(m.avatar && { avatar: m.avatar }),
+    })),
   }
   return state
 }

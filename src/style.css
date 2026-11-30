@@ -1154,9 +1154,10 @@ header.on-art .sheet {
   font: italic 1.125rem var(--font-map);
 }
 .talk-said {
-  max-width: 65ch;
+  max-width: 70ch;
   margin-top: 0.7rem;
-  padding-left: 0.7rem;
+  padding-right: 2rem;
+  padding-left: 3.5rem;
   border-left: 3px solid var(--color-base-300);
 }
 .talk-said.on {
@@ -1240,6 +1241,215 @@ header.on-art .sheet {
 .talk-bar .btn {
   flex-shrink: 0;
   margin-inline: 0.5rem;
+}
+
+.face {
+  display: inline-grid;
+  flex-shrink: 0;
+  width: 2.25rem;
+  height: 2.25rem;
+  overflow: hidden;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--color-base-content);
+  object-fit: cover;
+}
+.face.large {
+  width: 4rem;
+  height: 4rem;
+  font-size: 1.6rem;
+}
+.face img,
+.face .letter {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.face .letter {
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  color: #fff;
+}
+.talk-said {
+  position: relative;
+}
+.talk-said > .face {
+  position: absolute;
+  top: 0;
+  left: 0.6rem;
+}
+.talk-text {
+  overflow-wrap: anywhere;
+}
+.talk-text > * {
+  white-space: pre-wrap;
+}
+.talk-text blockquote {
+  padding-left: 0.6rem;
+  border-left: 3px solid var(--color-base-content);
+  font-style: italic;
+}
+.talk-text code,
+.talk-text pre {
+  padding: 0.05em 0.3em;
+  font:
+    0.9em ui-monospace,
+    monospace;
+  background: var(--color-base-200);
+}
+.talk-text pre {
+  padding: 0.4em 0.6em;
+}
+.talk-text.big {
+  font-size: 2.2rem;
+  line-height: 1.2;
+}
+.talk-picture {
+  display: block;
+  max-width: 100%;
+  margin-top: 0.25rem;
+  cursor: zoom-in;
+}
+.talk-picture img {
+  width: auto;
+  max-width: min(100%, 24rem);
+  max-height: 18rem;
+  object-fit: contain;
+}
+.talk-delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 1.75rem;
+  height: 1.75rem;
+  font-size: 0.8rem;
+  cursor: pointer;
+  background: var(--color-base-100);
+  opacity: 0;
+}
+.talk-said:hover > .talk-delete,
+.talk-delete:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .talk-delete {
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: -0.5rem -0.5rem 0 0;
+    background: none;
+    opacity: 0.6;
+  }
+}
+.video {
+  max-width: 30rem;
+  margin-top: 0.35rem;
+  aspect-ratio: 16 / 9;
+  background: #14110f;
+}
+.video:has(.video-play) {
+  max-width: 16rem;
+}
+.video iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+.video-play {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  font-weight: 700;
+  color: #fff;
+  cursor: pointer;
+}
+.video-play span {
+  font-size: 1.8rem;
+  line-height: 1.4;
+}
+.video-play small {
+  font-weight: 400;
+}
+.talk-room {
+  position: relative;
+}
+.talk-room.dropping::after {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font: 1.75rem var(--font-display);
+  content: 'Drop the picture here';
+  pointer-events: none;
+  background: color-mix(in oklab, var(--color-base-100) 88%, transparent);
+  outline: 3px dashed var(--color-primary);
+  outline-offset: -10px;
+}
+.talk-tools {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+}
+.talk-tools .btn {
+  min-width: 2.5rem;
+  padding-inline: 0.5rem;
+}
+.talk-attached {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem 0;
+}
+.talk-attached img {
+  width: 3.5rem;
+  height: 3.5rem;
+  object-fit: cover;
+}
+.emojis {
+  padding: 0.5rem 0.75rem;
+  border-top: 1.5px solid var(--color-base-300);
+}
+.emoji-list {
+  max-height: min(12rem, 30dvh);
+  margin-top: 0.4rem;
+  overflow-y: auto;
+}
+.emoji-list h4 {
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+.emoji-list div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(2.5rem, 1fr));
+}
+.emoji-list button {
+  height: 2.5rem;
+  font-size: 1.45rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.emoji-list button:hover,
+.emoji-list button:focus-visible {
+  background: var(--color-base-200);
+}
+.talk-large {
+  max-width: 96vw;
+  max-height: 96dvh;
+  margin: auto;
+  background: none;
+  cursor: zoom-out;
+}
+.talk-large::backdrop {
+  background: #000c;
+}
+.talk-large img {
+  width: auto;
+  max-width: 100%;
+  max-height: 88dvh;
+  object-fit: contain;
 }
 
 /* ---- Themes ---- */

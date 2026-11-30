@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import CopyLink from './CopyLink.vue'
+import PartyFace from './PartyFace.vue'
 import ThemePicker from './ThemePicker.vue'
 import PrefsFields from './PrefsFields.vue'
 import { ask } from '../lib/ask'
@@ -92,6 +93,13 @@ const remove = async (m: Member) => {
       emit('refresh')
     })
 }
+const unface = async (m: Member) => {
+  if (await ask(`Remove ${m.name}'s avatar?`, 'Remove'))
+    return run(async () => {
+      await api('DELETE', `/dm/members/${m.id}/avatar`, props.token)
+      emit('refresh')
+    })
+}
 const save = () =>
   run(async () => {
     await api('PATCH', '/dm/campaign', props.token, { name: campaignName.value, prefs: prefs.value })
@@ -139,13 +147,15 @@ const rotate = async () => {
               ><button type="button" class="btn join-item" @click="renaming = undefined">Cancel</button>
             </form>
             <template v-else
-              ><span class="min-w-0 flex-[1_1_9rem]"
+              ><PartyFace :id="m.id" :name="m.name" :avatar="m.avatar" /><span class="min-w-0 flex-[1_1_9rem]"
                 ><b class="break-words">{{ m.name }}</b>
                 <span v-if="m.isDm" class="ml-1 badge badge-sm badge-neutral">DM</span><br /><span class="text-sm">{{
                   counts[m.id] ? `${counts[m.id]} nights answered` : 'No answers yet'
                 }}</span></span
               >
-              <button class="btn btn-sm" :disabled="busy" @click="renaming = { id: m.id, name: m.name }">Rename</button
+              <button v-if="m.avatar && !m.isDm" class="btn btn-sm btn-ghost" :disabled="busy" @click="unface(m)">
+                Remove avatar</button
+              ><button class="btn btn-sm" :disabled="busy" @click="renaming = { id: m.id, name: m.name }">Rename</button
               ><button class="btn btn-sm" :disabled="busy" @click="relink(m)">New link</button
               ><button v-if="!m.isDm" class="btn btn-sm btn-ghost text-error" :disabled="busy" @click="remove(m)">
                 Remove

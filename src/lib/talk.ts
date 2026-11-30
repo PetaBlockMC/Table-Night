@@ -1,15 +1,26 @@
-import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue'
 import {
   GONE,
   KEPT,
   MAIN,
+  PICTURE_GONE,
   PROTOCOL,
   type FromClient,
   type FromServer,
   type TalkMessage,
   type TalkState,
 } from '../../shared/talk'
+import { message } from './api'
+import { refuse, uploadPicture, type Uploaded } from './upload'
 
+/** A picture to go with the next message. */
+export interface Attached {
+  file: File
+  /** For showing it here. */
+  preview: string
+  /** The server has it. */
+  sent?: Uploaded
+}
 const CLOSED: TalkState = { t: 'state', open: false, locked: false, rooms: [], room: null }
 const REPLY = 10_000,
   OFFLINE = 'Not connected. Trying again.'
@@ -30,7 +41,12 @@ export function useTalk(token: string) {
     moved = ref(''),
     draft = ref(''),
     /** The message waiting to be heard, kept in case it wasn't. */
-    pending = ref<{ key: string; text: string; frame: FromClient }>()
+    pending = ref<{ key: string; text: string; frame: FromClient; picture?: Attached }>(),
+    picture = shallowRef<Attached>(),
+    /** How much of it has been sent, while it is being sent. */
+    share = ref<number>(),
+    /** Counts changes to anyone's name or avatar. */
+    party = ref(0)
   let ws: WebSocket | undefined,
     tries = 0,
     stopped = false,
@@ -64,7 +80,12 @@ export function useTalk(token: string) {
   function unsaid(why: string) {
     clearTimeout(waiting)
     error.value = why
-    if (pending.value) draft.value = [pending.value.text, draft.value.trim()].filter(Boolean).join('\n')
+    const p = pending.value
+    if (p) {
+      draft.value = [p.text, draft.value.trim()].filter(Boolean).join('\n')
+      picture.value ??= p.picture
+      if (why === PICTURE_GONE && p.picture) picture.value = { ...p.picture, sent: undefined }
+    }
     pending.value = undefined
   }
   function receive(m: FromServer) {
@@ -76,6 +97,9 @@ export function useTalk(token: string) {
         for (const k of Object.keys(seen)) delete seen[k]
         view.value = MAIN
         moved.value = ''
+        // Those sent and not said went with the chat.
+        if (picture.value) picture.value = { ...picture.value, sent: undefined }
+        if (pending.value?.picture) pending.value.picture = { ...pending.value.picture, sent: undefined }
         if (pending.value) unsaid('The chat was closed.')
         else if (was) error.value = ''
       } else if (m.room) {
@@ -107,7 +131,11 @@ export function useTalk(token: string) {
       view.value = m.room
       error.value = ''
       moved.value = m.by === 'dm' ? m.room : ''
-    } else if (m.t === 'ok') heard(m.key)
+    } else if (m.t === 'gone') {
+      const list = logs[m.room]
+      if (list) logs[m.room] = list.filter((x) => x.id !== m.id)
+    } else if (m.t === 'party') party.value++
+    else if (m.t === 'ok') heard(m.key)
     else if (m.t === 'no') {
       if (m.key && m.key === pending.value?.key) unsaid(m.error)
       else error.value = m.error
@@ -158,16 +186,55 @@ export function useTalk(token: string) {
     ws.send(JSON.stringify(m))
     return true
   }
-  /** Says the draft. It stays until the server has it. */
-  function say(everywhere = false) {
-    const text = draft.value.trim()
-    if (!text || pending.value) return
-    const key = crypto.randomUUID()
-    const frame: FromClient = everywhere ? { t: 'all', text, key } : { t: 'say', room: view.value, text, key }
+  async function attach(file: File) {
+    error.value = refuse(file)
+    if (error.value || share.value !== undefined) return
+    const preview = await new Promise<string>((done) => {
+      const r = new FileReader()
+      r.onload = () => done(r.result as string)
+      r.onerror = () => done('')
+      r.readAsDataURL(file)
+    })
+    if (!preview) error.value = 'This picture could not be read.'
+    else if (share.value === undefined) picture.value = { file, preview }
+  }
+  /** Sends the picture ahead of its message. False if it has to be tried again. */
+  async function upload(check: string): Promise<boolean> {
+    const p = picture.value!
+    share.value = 0
+    error.value = ''
+    try {
+      const sent = await uploadPicture(p.file, token, (n) => (share.value = n), { to: 'POST /talk/images', check })
+      picture.value = { ...p, sent }
+      return true
+    } catch (e) {
+      error.value = message(e)
+      return false
+    } finally {
+      share.value = undefined
+    }
+  }
+  /** Says the draft, and its picture. Both stay until the server has them. */
+  async function say(everywhere = false, check = '') {
+    if ((!draft.value.trim() && !picture.value) || pending.value || share.value !== undefined) return
+    if (picture.value && !picture.value.sent) {
+      const room = view.value
+      if (!(await upload(check)) || stopped) return
+      if (!everywhere && room !== view.value) {
+        error.value = 'You are in another room now. Nothing was sent.'
+        return
+      }
+    }
+    const text = draft.value.trim(),
+      pic = picture.value,
+      key = crypto.randomUUID(),
+      what = { text, key, ...(pic && { picture: pic.sent!.id }) }
+    const frame: FromClient = everywhere ? { t: 'all', ...what } : { t: 'say', room: view.value, ...what }
     if (!send(frame)) return
     moved.value = ''
-    pending.value = { key, text, frame }
+    pending.value = { key, text, frame, ...(pic && { picture: pic }) }
     draft.value = ''
+    picture.value = undefined
     expect()
   }
   function look(id: string) {
@@ -211,7 +278,28 @@ export function useTalk(token: string) {
     document.removeEventListener('visibilitychange', wake)
     removeEventListener('online', wake)
   })
-  return { state, online, ended, logs, view, room, error, moved, draft, pending, total, unread, send, say, look, watch }
+  return {
+    state,
+    online,
+    ended,
+    logs,
+    view,
+    room,
+    error,
+    moved,
+    draft,
+    pending,
+    picture,
+    share,
+    party,
+    total,
+    unread,
+    send,
+    say,
+    attach,
+    look,
+    watch,
+  }
 }
 export type Talk = ReturnType<typeof useTalk>
 

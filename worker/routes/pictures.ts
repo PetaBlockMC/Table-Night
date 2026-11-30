@@ -9,7 +9,7 @@ pictures.use('*', async (c, next) => {
   await next()
   c.header('X-Content-Type-Options', 'nosniff')
   c.header('X-Robots-Tag', 'noindex')
-  c.header('Cache-Control', 'no-store')
+  if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'no-store')
 })
 pictures.onError((e, c) => {
   if ('status' in e && e.status === 429) return c.text('Too many requests', 429)
@@ -21,13 +21,15 @@ pictures.get('/i/:id', async (c) => {
   const id = c.req.param('id')
   if (!PICTURE_ID.test(id)) return c.notFound()
   await limit(c, c.env.PICTURE_LIMIT)
-  const row = await c.env.DB.prepare('SELECT campaign_id FROM images WHERE id = ?')
+  const row = await c.env.DB.prepare('SELECT campaign_id, kind FROM images WHERE id = ?')
     .bind(id)
-    .first<{ campaign_id: string }>()
+    .first<{ campaign_id: string; kind: string }>()
   const object = row && (await hasPass(c, row.campaign_id)) && (await c.env.PICTURES.get(id))
   if (!object) return c.notFound()
   return c.body(object.body, 200, {
     'Content-Type': 'image/webp',
+    // Shown beside every message, and never secret from the party.
+    ...(row.kind === 'avatar' && { 'Cache-Control': 'private, max-age=3600' }),
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'Cross-Origin-Resource-Policy': 'same-origin',
   })

@@ -1,7 +1,7 @@
 import type { Context } from 'hono'
 import { MAX_SIDE } from '../shared/richtext'
-import { fail, limit, newToken, type App } from './http'
-import { ALL_PICTURES, LIMITS, refund, spend } from './quota'
+import { fail, human, limit, newToken, type App } from './http'
+import { ALL_PICTURES, ALL_TALK_PICTURES, LIMITS, refund, spend, type Charge } from './quota'
 
 const MB = 1024 * 1024
 export const PICTURE_LIMITS = {
@@ -79,9 +79,13 @@ export const imager = {
     const i = await env.IMAGES.info(stream(b))
     return 'width' in i ? i : { format: i.format, width: 0, height: 0 }
   },
-  async encode(env: Env, b: Uint8Array, quality: 82 | 60): Promise<Uint8Array> {
+  async encode(env: Env, b: Uint8Array, quality: 82 | 60, square?: number): Promise<Uint8Array> {
     const r = await env.IMAGES.input(stream(b))
-      .transform({ width: MAX_SIDE, height: MAX_SIDE, fit: 'scale-down' })
+      .transform(
+        square
+          ? { width: square, height: square, fit: 'cover' }
+          : { width: MAX_SIDE, height: MAX_SIDE, fit: 'scale-down' },
+      )
       .output({ format: 'image/webp', quality, anim: false })
     return new Uint8Array(await r.response().arrayBuffer())
   },
@@ -145,22 +149,37 @@ async function check(c: Context<App>, b: Uint8Array) {
 const badOutput = (): never => {
   throw new Error('picture output failed its check')
 }
+export type PictureKind = 'page' | 'talk' | 'avatar'
+const AVATAR = 128
 /** Takes a picture from the request. Only the re-encoded picture is ever stored. */
-export async function upload(c: Context<App>): Promise<{ id: string; width: number; height: number }> {
-  const campaign = c.get('member').campaign_id
+export async function upload(
+  c: Context<App>,
+  kind: PictureKind = 'page',
+): Promise<{ id: string; width: number; height: number }> {
+  const { id: member, campaign_id: campaign } = c.get('member')
   await limit(c, c.env.READ_LIMIT)
+  // Anyone in the party may send these, so a bot could too.
+  if (kind !== 'page') await human(c, c.req.header('X-Turnstile'), 'picture')
   const original = await read(c)
-  const charges = [
-    { scope: `picture:${campaign}`, max: LIMITS.picturesPerCampaign },
-    { scope: ALL_PICTURES, max: LIMITS.picturesPerSite },
-  ]
+  const site = { scope: ALL_PICTURES, max: LIMITS.picturesPerSite },
+    shared = { scope: ALL_TALK_PICTURES, max: LIMITS.talkPicturesPerSite },
+    charges: Charge[] = {
+      page: [{ scope: `picture:${campaign}`, max: LIMITS.picturesPerCampaign }, site],
+      talk: [
+        { scope: `talk-picture:${member}`, max: LIMITS.talkPicturesPerPerson },
+        { scope: `talk-picture:${campaign}`, max: LIMITS.talkPicturesPerCampaign },
+        shared,
+        site,
+      ],
+      avatar: [{ scope: `avatar:${member}`, max: LIMITS.avatarsPerPerson }, shared, site],
+    }[kind]
   const full = await spend(c, charges)
   if (full)
     fail(
       429,
-      full === ALL_PICTURES
+      full === ALL_PICTURES || full === ALL_TALK_PICTURES
         ? 'Table Night has taken all the pictures it can today. Try again tomorrow.'
-        : `That is ${LIMITS.picturesPerCampaign} pictures today. Try again tomorrow.`,
+        : `That is ${charges.find((x) => x.scope === full)!.max} pictures today. Try again tomorrow.`,
     )
   try {
     await checkRoom(c, campaign)
@@ -171,7 +190,9 @@ export async function upload(c: Context<App>): Promise<{ id: string; width: numb
   }
   // From here on it counts: each re-encode uses the monthly allowance.
   const encode = async (quality: 82 | 60) =>
-    bare(await attempt('encode', () => imager.encode(c.env, original, quality))) ?? badOutput()
+    bare(
+      await attempt('encode', () => imager.encode(c.env, original, quality, kind === 'avatar' ? AVATAR : undefined)),
+    ) ?? badOutput()
   let out = await encode(82)
   if (out.length > PICTURE_LIMITS.stored) out = await encode(60)
   if (out.length > PICTURE_LIMITS.stored) fail(400, 'This picture is too detailed. Use a smaller version.')
@@ -179,8 +200,8 @@ export async function upload(c: Context<App>): Promise<{ id: string; width: numb
   if (format !== 'image/webp' || Math.max(width, height) > MAX_SIDE) badOutput()
   const id = newToken()
   await c.env.PICTURES.put(id, out)
-  await c.env.DB.prepare('INSERT INTO images (id, campaign_id, width, height, bytes) VALUES (?, ?, ?, ?, ?)')
-    .bind(id, campaign, width, height, out.length)
+  await c.env.DB.prepare('INSERT INTO images (id, campaign_id, width, height, bytes, kind) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, campaign, width, height, out.length, kind)
     .run()
   return { id, width, height }
 }

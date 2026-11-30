@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { MAIN, MAX_ROOM_NAME, MAX_ROOMS, type FromClient } from '../../shared/talk'
 import type { Member } from '../../shared/types'
+import { ask as confirm } from '../lib/ask'
 import type { Talk } from '../lib/talk'
 /** The DM's controls: rooms, and who is where. */
 const props = defineProps<{ talk: Talk; members: Member[] }>()
@@ -42,6 +43,15 @@ function ask(e: Event, m: (on: boolean) => FromClient) {
   t.send(m(on))
 }
 const gather = () => t.send({ t: 'gather', room: t.view.value, members: players.value.map((m) => m.id) })
+const clear = async (room?: string) => {
+  if (
+    await confirm(
+      room ? `Delete every message in ${t.room.value?.name}?` : 'Delete every message in every room?',
+      'Delete messages',
+    )
+  )
+    t.send({ t: 'clear', ...(room && { room }) })
+}
 const closing = ref(false)
 function close() {
   if (t.send({ t: 'close' })) closing.value = false
@@ -181,7 +191,21 @@ function close() {
         >
       </form>
     </section>
-    <section class="border-t border-base-300 pt-4">
+    <section class="space-y-2 border-t border-base-300 pt-4">
+      <h3 class="text-2xl">Chat history</h3>
+      <div class="flex flex-wrap gap-2">
+        <button type="button" class="btn btn-sm" :disabled="!t.online.value" @click="clear(t.view.value)">
+          Clear {{ t.room.value?.name ?? 'this room' }}</button
+        ><button
+          v-if="t.state.value.rooms.length > 1"
+          type="button"
+          class="btn btn-sm"
+          :disabled="!t.online.value"
+          @click="clear()"
+        >
+          Clear every room
+        </button>
+      </div>
       <button v-if="!closing" type="button" class="btn btn-sm btn-ghost text-error" @click="closing = true">
         Close the chat
       </button>

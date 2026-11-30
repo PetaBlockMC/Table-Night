@@ -1,9 +1,23 @@
 import { Hono } from 'hono'
-import { fail, socketAuth, type App } from '../http'
+import { auth, fail, socketAuth, type App } from '../http'
+import { upload } from '../images'
+import { dropPictures } from '../pictureCleanup'
 
-/** The live chat. After this, everything happens in worker/talk.ts. */
 export const talk = new Hono<App>()
 
+/** A picture to be said next, by the one who sent it. */
+talk.post('/images', auth, async (c) => {
+  const me = c.get('member'),
+    chat = c.env.TALK.getByName(me.campaign_id)
+  if (!(await chat.isOpen())) fail(409, 'The chat is closed.')
+  const p = await upload(c, 'talk')
+  if (!(await chat.hold(me.id, !!me.is_dm, p))) {
+    c.executionCtx.waitUntil(dropPictures(c.env, [p.id]))
+    fail(409, 'The chat is closed.')
+  }
+  return c.json(p, 201)
+})
+/** The live chat. After this, everything happens in worker/talk.ts. */
 talk.get('/', socketAuth, async (c) => {
   if (c.req.header('Upgrade') !== 'websocket') fail(400, 'This address is only for the live chat.')
   const me = c.get('member')

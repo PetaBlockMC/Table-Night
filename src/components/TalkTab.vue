@@ -66,7 +66,7 @@ const company = computed(() => {
           </button>
         </header>
         <div class="talk-doors"><TalkRooms :talk="t" :is-dm="isDm" @choose="t.look" /></div>
-        <TalkRoom :talk="t" :is-dm="isDm" />
+        <TalkRoom :talk="t" :is-dm="isDm" :members="members" />
       </section>
     </div>
     <div v-if="isDm" class="rock self-start">

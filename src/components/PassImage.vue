@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { renewPass } from '../lib/pass'
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ id: string }>()
+const props = defineProps<{ id: string; /** Only decoration: one that can't be loaded just goes. */ quiet?: boolean }>()
 /** It isn't there, even with a fresh pass. */
 const emit = defineEmits<{ gone: [] }>()
 const tries = ref(0),
@@ -14,12 +14,17 @@ watch(
     renewed = stuck.value = false
   },
 )
+function giveUp() {
+  if (props.quiet) emit('gone')
+  else stuck.value = true
+}
 async function renew() {
   const id = props.id
   const ok = await renewPass()
   if (id !== props.id) return
   renewed = ok
-  stuck.value = !ok
+  if (!ok) giveUp()
+  else stuck.value = false
   if (ok) tries.value++
 }
 // An <img> can't say why it failed, so first try a fresh pass, then ask. It may be a rate limit or a lost connection.
@@ -32,7 +37,7 @@ async function failed() {
   )
   if (id !== props.id) return
   if (status === 404) emit('gone')
-  else stuck.value = true
+  else giveUp()
 }
 </script>
 <template>

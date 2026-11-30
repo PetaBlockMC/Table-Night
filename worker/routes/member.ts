@@ -18,7 +18,10 @@ import {
   text,
   type App,
 } from '../http'
+import { upload } from '../images'
 import { mailer } from '../mail'
+import { setAvatar } from '../avatar'
+import { dropPictures } from '../pictureCleanup'
 import { mailError } from '../notify'
 import { ALL_CHAT, ALL_EMAIL, LIMITS, refund, spend } from '../quota'
 import { loadState, olderPosts } from '../state'
@@ -33,10 +36,13 @@ member.get('/pass', auth, (c) => c.json({ ok: true }))
 member.get('/posts', auth, async (c) => c.json(await olderPosts(c, c.req.query('before') ?? '')))
 
 /** The address can bring its owner back in, so a link from an email, which may have been forwarded, can't touch it. */
-const ownLink: MiddlewareHandler<App> = async (c, next) => {
-  if (c.get('member').via_email) fail(403, 'Open this game with your own private link to change your email address.')
-  await next()
-}
+const ownLinkTo =
+  (what: string): MiddlewareHandler<App> =>
+  async (c, next) => {
+    if (c.get('member').via_email) fail(403, `Open this game with your own private link to change your ${what}.`)
+    await next()
+  }
+const ownLink = ownLinkTo('email address')
 /** Their row, as long as their link still works: it may be replaced while a request runs. */
 const MINE = 'member_id = ?1 AND EXISTS (SELECT 1 FROM members WHERE id = ?1 AND token_hash = ?2)'
 member.post('/subscribe', auth, ownLink, async (c) => {
@@ -225,5 +231,21 @@ member.put('/availability', auth, async (c) => {
        ON CONFLICT (member_id, date) DO UPDATE SET status = excluded.status`,
     ).bind(me.id, JSON.stringify(set)),
   ])
+  return c.json({ ok: true })
+})
+
+member.put('/avatar', auth, ownLinkTo('avatar'), async (c) => {
+  const me = c.get('member'),
+    { id } = await upload(c, 'avatar')
+  // Their link may have been replaced while this was on its way.
+  if (!(await setAvatar(c, me.id, id, me.token_hash))) {
+    await dropPictures(c.env, [id])
+    fail(401, NOT_VALID)
+  }
+  return c.json({ id })
+})
+member.delete('/avatar', auth, ownLinkTo('avatar'), async (c) => {
+  const me = c.get('member')
+  if (!(await setAvatar(c, me.id, null, me.token_hash))) fail(401, NOT_VALID)
   return c.json({ ok: true })
 })

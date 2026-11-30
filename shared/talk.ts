@@ -8,6 +8,8 @@ export const MAX_TALK = 1000,
 export const MAIN = 'main'
 /** Sent as a WebSocket subprotocol, followed by the private key, so the key is never in an address. */
 export const PROTOCOL = 'table-talk'
+/** Why a picture can't be used: it was never sent, was already said, or went with a chat that closed. */
+export const PICTURE_GONE = 'That picture is gone. Send it again.'
 /** Codes a connection is closed with, which mean "don't come back". */
 export const GONE = 4001
 
@@ -21,6 +23,11 @@ export interface TalkRoom {
   /** Who may enter a room that isn't open. Only sent to the DM. */
   guests?: string[]
 }
+export interface TalkPicture {
+  id: string
+  width: number
+  height: number
+}
 export interface TalkMessage {
   id: number
   room: string
@@ -30,6 +37,7 @@ export interface TalkMessage {
   /** Said by the DM to every room at once. */
   all: boolean
   text: string
+  picture?: TalkPicture
   at: number
   /** Only sent to whoever said it. */
   key?: string
@@ -51,17 +59,23 @@ export type FromServer =
   | { t: 'log'; room: string; messages: TalkMessage[] }
   | { t: 'msg'; message: TalkMessage }
   | { t: 'moved'; room: string; by: 'dm' | 'me' }
+  | { t: 'gone'; room: string; id: number }
+  /** Someone's name or avatar changed. */
+  | { t: 'party' }
   /** A message sent again was already heard. */
   | { t: 'ok'; key: string }
   | { t: 'no'; error: string; key?: string }
 export type FromClient =
-  | { t: 'say'; room: string; text: string; key: string }
+  | { t: 'say'; room: string; text: string; key: string; picture?: string }
+  | { t: 'del'; room: string; id: number }
   | { t: 'go'; room: string }
   // The DM's own.
   | { t: 'open' }
   | { t: 'close' }
   | { t: 'lock'; on: boolean }
-  | { t: 'all'; text: string; key: string }
+  | { t: 'all'; text: string; key: string; picture?: string }
+  /** One room's messages, or every room's. */
+  | { t: 'clear'; room?: string }
   | { t: 'read'; room: string }
   | { t: 'room'; id?: string; name: string; open: boolean }
   | { t: 'remove'; room: string }

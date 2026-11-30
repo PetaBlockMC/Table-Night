@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import YearMap, { type Cell } from '../components/YearMap.vue'
 import PatternPanel from '../components/PatternPanel.vue'
 import PartyPanel from '../components/PartyPanel.vue'
@@ -10,6 +10,7 @@ import WikiTab from '../components/WikiTab.vue'
 import CopyLink from '../components/CopyLink.vue'
 import TalkTab from '../components/TalkTab.vue'
 import TalkDock from '../components/TalkDock.vue'
+import AvatarPanel from '../components/AvatarPanel.vue'
 import GameInfo from '../components/GameInfo.vue'
 import { api, linkFor, message } from '../lib/api'
 import { startPass } from '../lib/pass'
@@ -32,6 +33,7 @@ const tab = ref<'home' | 'mine' | 'nights' | 'wiki' | 'talk' | 'party'>('home')
 const brush = ref<Status | 'clear'>('yes'),
   showPattern = ref(false),
   showLink = ref(false),
+  showAvatar = ref(false),
   limit = ref(12),
   picked = ref('')
 const BRUSHES = [
@@ -41,6 +43,9 @@ const BRUSHES = [
   ['clear', 'Erase'],
 ] as const
 
+// Someone's name or avatar changed.
+watch(talk.party, () => void refresh())
+const myself = computed(() => state.value?.members.find((m) => m.id === state.value!.me.id))
 let gone = false
 async function refresh() {
   const first = !state.value
@@ -245,9 +250,12 @@ const url = computed(() => linkFor('me', props.token))
           >
         </p>
       </div>
-      <button v-if="!state.viaEmail" class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">
-        Save my private link
-      </button>
+      <div v-if="!state.viaEmail" class="flex flex-wrap gap-2">
+        <button class="btn btn-sm" :aria-expanded="showAvatar" @click="showAvatar = !showAvatar">My avatar</button
+        ><button class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">
+          Save my private link
+        </button>
+      </div>
       <GameInfo class="w-full" :state="state" :token="token" @refresh="refresh" />
     </header>
     <div v-if="showLink" class="room mt-4 p-4">
@@ -256,6 +264,14 @@ const url = computed(() => linkFor('me', props.token))
       </p>
       <CopyLink :url="url" label="Your private link" />
     </div>
+
+    <AvatarPanel
+      v-if="showAvatar && myself"
+      :me="myself"
+      :token="token"
+      @refresh="refresh"
+      @close="showAvatar = false"
+    />
 
     <p v-if="state.viaEmail" class="room mt-4 p-4">
       You opened this from an email link, which stops working after 60 days. Keep using your own saved link for the long
@@ -485,6 +501,7 @@ const url = computed(() => linkFor('me', props.token))
       :talk="talk"
       :is-dm="state.me.isDm"
       :on-tab="tab === 'talk'"
+      :members="state.members"
       @full="go('talk')"
     />
     <ChatTab

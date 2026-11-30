@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
 import { cleanup } from './cleanup'
@@ -15,10 +15,12 @@ const app = new Hono<App>().basePath('/api')
 
 const small = bodyLimit({ maxSize: 96 * 1024 })
 // Uploads check their own, larger, size as they are read.
-app.use('*', (c, next) => (c.req.path === '/api/dm/images' && c.req.method === 'POST' ? next() : small(c, next)))
+const UPLOADS = ['POST /api/dm/images', 'POST /api/talk/images', 'PUT /api/avatar']
+const isUpload = (c: Context) => UPLOADS.includes(`${c.req.method} ${c.req.path}`)
+app.use('*', (c, next) => (isUpload(c) ? next() : small(c, next)))
 // Read in full before the key is checked, so a request can't be held open until after its key is replaced.
 app.use('*', async (c, next) => {
-  if (!['GET', 'HEAD'].includes(c.req.method) && c.req.path !== '/api/dm/images') await c.req.text()
+  if (!['GET', 'HEAD'].includes(c.req.method) && !isUpload(c)) await c.req.text()
   await next()
 })
 app.use('*', async (c, next) => {

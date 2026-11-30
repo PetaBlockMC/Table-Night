@@ -1,14 +1,38 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { MAX_TALK } from '../../shared/talk'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import PartyFace from './PartyFace.vue'
+import PassImage from './PassImage.vue'
+import TalkText from './TalkText.vue'
+import TurnstileBox from './TurnstileBox.vue'
+import VideoCard from './VideoCard.vue'
+import { ask } from '../lib/ask'
+import { PICTURE_TYPES } from '../lib/upload'
+import { MAX_TALK, type TalkMessage, type TalkPicture } from '../../shared/talk'
+import { onlyEmojis, parseTalk, videosIn } from '../../shared/talktext'
+import type { Member } from '../../shared/types'
 import type { Talk } from '../lib/talk'
-const props = defineProps<{ talk: Talk; isDm: boolean }>()
+const props = withDefaults(defineProps<{ talk: Talk; isDm: boolean; members?: Member[] }>(), { members: () => [] })
+const EmojiPicker = defineAsyncComponent(() => import('./EmojiPicker.vue'))
 const t = props.talk
 const scroller = ref<HTMLElement>(),
   input = ref<HTMLTextAreaElement>(),
   /** Reading back through the log: don't drag the reader down. */
   back = ref(false)
 const messages = computed(() => t.logs[t.view.value] ?? [])
+/** Each is read once: messages never change. */
+const read = new WeakMap<TalkMessage, ReturnType<typeof readOne>>()
+function readOne(m: TalkMessage) {
+  const parts = parseTalk(m.text)
+  return { parts, videos: videosIn(parts), big: !m.picture && onlyEmojis(m.text) }
+}
+const shown = computed(() =>
+  messages.value.map((m) => {
+    let r = read.get(m)
+    if (!r) read.set(m, (r = readOne(m)))
+    return { m, ...r }
+  }),
+)
+const avatars = computed(() => new Map(props.members.map((m) => [m.id, m.avatar])))
 const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 async function bottom() {
   await nextTick()
@@ -39,9 +63,109 @@ function enter(e: KeyboardEvent) {
   e.preventDefault()
   say()
 }
-function say(everywhere = false) {
-  t.say(everywhere)
+const check = ref(''),
+  widget = ref<InstanceType<typeof TurnstileBox>>(),
+  picker = ref<HTMLInputElement>(),
+  emojis = ref(false),
+  dragging = ref(false)
+const ready = computed(
+  () =>
+    t.online.value &&
+    !t.pending.value &&
+    t.share.value === undefined &&
+    (t.picture.value ? !!(t.picture.value.sent || check.value) : !!t.draft.value.trim()),
+)
+async function say(everywhere = false) {
+  if (!ready.value) return
+  emojis.value = false
+  const said = t.say(everywhere, check.value)
   input.value?.focus()
+  await said
+  // A check works once.
+  widget.value?.reset()
+}
+const pictureIn = (d: DataTransfer | null) => [...(d?.files ?? [])].find((f) => f.type.startsWith('image/'))
+function paste(e: ClipboardEvent) {
+  const f = pictureIn(e.clipboardData)
+  if (!f) return
+  e.preventDefault()
+  void t.attach(f)
+}
+function over(e: DragEvent) {
+  if (!e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  dragging.value = true
+}
+function out(e: DragEvent) {
+  if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) dragging.value = false
+}
+// A check that wasn't used goes with its picture.
+watch(t.picture, (p) => {
+  if (!p) check.value = ''
+})
+function drop(e: DragEvent) {
+  dragging.value = false
+  if (!e.dataTransfer?.types.includes('Files')) return
+  e.preventDefault()
+  const f = pictureIn(e.dataTransfer) ?? e.dataTransfer.files[0]
+  if (f) void t.attach(f)
+}
+function choose() {
+  const f = picker.value!.files?.[0]
+  if (f) void t.attach(f)
+  picker.value!.value = ''
+}
+/** Puts text in at the cursor, or marks around what is chosen. */
+async function put(before: string, after = '') {
+  const e = input.value!,
+    { selectionStart: a, selectionEnd: b, value } = e,
+    next = value.slice(0, a) + before + value.slice(a, b) + after + value.slice(b)
+  if (next.length > MAX_TALK) return
+  t.draft.value = next
+  await nextTick()
+  e.focus()
+  e.setSelectionRange(a + before.length, b + before.length)
+}
+function quote() {
+  const e = input.value!,
+    a = e.value.lastIndexOf('\n', e.selectionStart - 1) + 1
+  e.setSelectionRange(a, a)
+  void put('> ')
+}
+const TOOLS = [
+  { label: 'Bold', text: 'B', cls: 'font-bold', run: () => put('**', '**') },
+  { label: 'Italic', text: 'I', cls: 'italic', run: () => put('*', '*') },
+  { label: 'Strikethrough', text: 'S', cls: 'line-through', run: () => put('~~', '~~') },
+  { label: 'Code', text: '</>', cls: 'font-mono', run: () => put('`', '`') },
+  { label: 'Quote', text: '❝', cls: '', run: quote },
+]
+function keys(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return
+  const tool = { b: TOOLS[0], i: TOOLS[1] }[e.key.toLowerCase()]
+  if (!tool) return
+  e.preventDefault()
+  void tool.run()
+}
+async function pickEmoji(char: string) {
+  emojis.value = false
+  await put(char)
+}
+function closeEmojis() {
+  emojis.value = false
+  input.value?.focus()
+}
+const mayDelete = (m: TalkMessage) => props.isDm || (m.key !== undefined && !m.dm)
+async function remove(m: TalkMessage) {
+  if (await ask(m.all ? 'Delete this message from every room?' : 'Delete this message?', 'Delete'))
+    t.send({ t: 'del', room: m.room, id: m.id })
+}
+const large = ref<TalkPicture>(),
+  frame = ref<HTMLDialogElement>(),
+  gone = ref(new Set<string>())
+async function enlarge(p: TalkPicture) {
+  large.value = p
+  await nextTick()
+  frame.value?.showModal()
 }
 /** Several in a row by one person read as one. */
 const follows = (i: number) => {
@@ -52,7 +176,7 @@ const follows = (i: number) => {
 defineExpose({ focus: () => input.value?.focus() })
 </script>
 <template>
-  <div class="talk-room">
+  <div class="talk-room" :class="dragging && 'dropping'" @dragover="over" @dragleave="out" @drop="drop">
     <div
       :key="t.view.value"
       ref="scroller"
@@ -62,25 +186,117 @@ defineExpose({ focus: () => input.value?.focus() })
       tabindex="0"
       :aria-label="t.room.value?.name"
       @scroll.passive="scrolled"
+      @load.capture="!back && bottom()"
     >
       <p v-if="!messages.length" class="talk-quiet">Nothing said here yet.</p>
       <div
-        v-for="(m, i) in messages"
+        v-for="({ m, parts, videos, big }, i) in shown"
         :key="m.id"
         class="talk-said"
         :class="{ mine: m.key, dm: m.dm, all: m.all, on: follows(i) }"
       >
+        <PartyFace v-if="!follows(i)" :id="m.from" :name="m.name" :avatar="avatars.get(m.from)" />
         <p v-if="!follows(i)" class="talk-who">
           <b>{{ m.name }}{{ m.dm ? ' (DM)' : '' }}</b>
           <span v-if="m.all"> to every room</span> <time>{{ clock(m.at) }}</time>
         </p>
-        <p class="break-words whitespace-pre-wrap">{{ m.text }}</p>
+        <TalkText v-if="m.text" :parts="parts" :class="big && 'big'" />
+        <template v-if="m.picture">
+          <p v-if="gone.has(m.picture.id)" class="text-sm italic">Picture removed</p>
+          <button v-else type="button" class="talk-picture" aria-label="Enlarge picture" @click="enlarge(m.picture)">
+            <PassImage
+              :id="m.picture.id"
+              :alt="m.text ? '' : `Picture from ${m.name}`"
+              :width="m.picture.width"
+              :height="m.picture.height"
+              loading="lazy"
+              @gone="gone.add(m.picture!.id)"
+            />
+          </button>
+        </template>
+        <VideoCard v-for="v in videos" :key="v.id" :video="v" />
+        <button
+          v-if="mayDelete(m)"
+          type="button"
+          class="talk-delete"
+          :aria-label="`Delete ${m.name}'s message`"
+          title="Delete"
+          @click="remove(m)"
+        >
+          ✕
+        </button>
       </div>
     </div>
     <p v-if="t.moved.value" role="status" class="talk-note">The DM moved you to {{ t.room.value?.name }}.</p>
     <p v-if="t.error.value" role="alert" class="talk-note font-bold text-error">{{ t.error.value }}</p>
     <p v-else-if="!t.online.value" role="status" class="talk-note">Reconnecting…</p>
+    <EmojiPicker v-if="emojis" @pick="pickEmoji" @close="closeEmojis" />
+    <div v-if="t.picture.value" class="talk-attached">
+      <img :src="t.picture.value.preview" alt="" />
+      <p class="min-w-0 flex-1 truncate text-sm">{{ t.picture.value.file.name }}</p>
+      <button
+        type="button"
+        class="btn btn-sm btn-ghost"
+        aria-label="Remove picture"
+        :disabled="t.share.value !== undefined"
+        @click="t.picture.value = undefined"
+      >
+        Remove
+      </button>
+      <progress
+        v-if="t.share.value !== undefined"
+        class="progress w-full"
+        :value="t.share.value"
+        max="1"
+        aria-label="Sending the picture"
+      />
+      <TurnstileBox
+        v-else-if="!t.picture.value.sent"
+        ref="widget"
+        v-model="check"
+        class="w-full max-w-sm"
+        action="picture"
+      />
+    </div>
     <form class="talk-say" @submit.prevent="say()">
+      <div class="talk-tools" role="toolbar" aria-label="Formatting">
+        <button
+          v-for="x in TOOLS"
+          :key="x.label"
+          type="button"
+          class="btn btn-sm btn-ghost"
+          :class="x.cls"
+          :aria-label="x.label"
+          :title="x.label"
+          @mousedown.prevent
+          @click="x.run"
+        >
+          {{ x.text }}</button><button
+          type="button"
+          class="btn btn-sm btn-ghost"
+          aria-label="Emoji"
+          title="Emoji"
+          :aria-expanded="emojis"
+          @click="emojis = !emojis"
+        >
+          😀</button
+        ><button
+          type="button"
+          class="btn btn-sm btn-ghost"
+          :disabled="t.share.value !== undefined"
+          @click="picker!.click()"
+        >
+          Picture
+        </button>
+        <input
+          ref="picker"
+          type="file"
+          hidden
+          :accept="PICTURE_TYPES.join(',')"
+          aria-label="Choose a picture"
+          @change="choose"
+        />
+      </div>
       <textarea
         ref="input"
         v-model="t.draft.value"
@@ -91,17 +307,22 @@ defineExpose({ focus: () => input.value?.focus() })
         :aria-label="`Message ${t.room.value?.name ?? 'the room'}`"
         :placeholder="`Message ${t.room.value?.name ?? ''}`"
         @keydown.enter.exact="enter"
-      /><button class="btn btn-primary" :disabled="!t.online.value || !!t.pending.value || !t.draft.value.trim()">
-        Send</button
+        @keydown="keys"
+        @paste="paste"
+      /><button class="btn btn-primary" :disabled="!ready">Send</button
       ><button
         v-if="isDm && t.state.value.rooms.length > 1"
         type="button"
         class="btn"
-        :disabled="!t.online.value || !!t.pending.value || !t.draft.value.trim()"
+        :disabled="!ready"
         @click="say(true)"
       >
         To all rooms
       </button>
     </form>
+    <dialog ref="frame" class="talk-large" aria-label="Picture" @click="frame?.close()" @close="large = undefined">
+      <PassImage v-if="large" :id="large.id" alt="" :width="large.width" :height="large.height" />
+      <button type="button" class="btn btn-sm">Close</button>
+    </dialog>
   </div>
 </template>

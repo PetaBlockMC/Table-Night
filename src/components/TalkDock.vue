@@ -3,8 +3,9 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import TalkRoom from './TalkRoom.vue'
 import TalkRooms from './TalkRooms.vue'
 import { pin, type Talk } from '../lib/talk'
+import type { Member } from '../../shared/types'
 /** The chat along the bottom of every screen. Its tabs are the rooms. */
-const props = defineProps<{ talk: Talk; isDm: boolean; onTab: boolean }>()
+const props = defineProps<{ talk: Talk; isDm: boolean; onTab: boolean; members?: Member[] }>()
 const emit = defineEmits<{ full: [] }>()
 const t = props.talk
 const up = ref(false),
@@ -47,7 +48,7 @@ onUnmounted(() => {
         <button type="button" class="btn btn-sm btn-ghost" @click="emit('full')">Full view</button
         ><button type="button" class="btn btn-sm btn-ghost" @click="pin(false)">Unpin</button>
       </div>
-      <TalkRoom ref="body" :talk="t" :is-dm="isDm" />
+      <TalkRoom ref="body" :talk="t" :is-dm="isDm" :members="members" />
     </div>
     <div ref="bar" class="talk-bar">
       <div class="talk-doors"><TalkRooms :talk="t" :is-dm="isDm" :here="up || onTab" @choose="choose" /></div>
