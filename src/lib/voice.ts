@@ -15,9 +15,14 @@ const JOIN = 20_000,
   CONNECT = 15_000,
   /** How long to go on without the chat, which says who may hear. */
   ALONE = 5_000,
+  /** How long to wait for the chat to come back, with the microphone ready. */
+  AWAY = 60_000,
   /** A relay pass lasts eight hours. */
   RENEW = 7.5 * 3600e3,
-  LOUD = 0.02
+  AGAIN = 300_000,
+  ASLEEP = 90_000,
+  LOUD = 0.02,
+  HELD = 'Something else is using your microphone.'
 
 /** The relay's ways in to this browser. The first is enough, but slower ones get a moment. */
 function gathered(pc: RTCPeerConnection): Promise<void> {
@@ -37,6 +42,14 @@ function gathered(pc: RTCPeerConnection): Promise<void> {
 /** Sends next to nothing while nobody speaks. */
 const quiet = (sdp: string) => sdp.replace(/useinbandfec=1(?!;usedtx)/g, 'useinbandfec=1;usedtx=1')
 
+function hasVolume(): boolean {
+  const a = new Audio()
+  a.volume = 0.5
+  return a.volume === 0.5
+}
+/** One person may be there twice: as the DM, and by their emailed link as a player. */
+export const keyOf = (x: { member: string; dm: boolean }) => (x.dm ? 'dm:' : '') + x.member
+
 /** Voice for one page. The server says who is connected to whom; this does it, and nothing else. */
 export function useVoice(tell: (m: FromClient) => boolean) {
   const status = ref<'off' | 'joining' | 'on'>('off'),
@@ -49,12 +62,14 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     callers = shallowRef<Caller[]>([]),
     /** Connections that work. */
     reached = reactive(new Set<string>()),
-    /** Members speaking now. */
+    /** Who speaks now. */
     speaking = reactive(new Set<string>()),
     volumes = reactive<Record<string, number>>({}),
     note = ref(''),
     /** The browser won't play sound until it is asked to. */
-    silent = ref(false)
+    silent = ref(false),
+    /** iPhones have no volume but their own. */
+    tunable = hasVolume()
   const links = new Map<string, Link>(),
     tries = new Map<string, number>(),
     waits = new Map<string, number>()
@@ -66,13 +81,26 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     /** Counts joins, so what belongs to an earlier one is dropped. */
     turn = 0,
     joining = 0,
+    /** As last asked for. */
+    asked = true,
+    asking: Promise<boolean> | undefined,
     alone = 0,
+    away = 0,
+    last = 0,
     renewal = 0,
     poll = 0
   const later = (f: () => void, ms: number) => setTimeout(f, ms) as unknown as number
 
   // ---- The microphone ----
-  async function listen(): Promise<boolean> {
+  function listen(): Promise<boolean> {
+    if (asking) return asking
+    const mine = request()
+    asking = mine
+    return mine.finally(() => {
+      if (asking === mine) asking = undefined
+    })
+  }
+  async function request(): Promise<boolean> {
     const mine = turn
     let got: MediaStream | undefined
     try {
@@ -89,6 +117,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     }
     if (!fresh) return false
     track = fresh
+    note.value = ''
     track.enabled = !muted.value
     track.onended = () => {
       if (track !== fresh) return
@@ -96,6 +125,12 @@ export function useVoice(tell: (m: FromClient) => boolean) {
       note.value = 'Your microphone stopped.'
       mute(true)
       feedAll()
+    }
+    track.onmute = () => {
+      if (track === fresh) note.value = HELD
+    }
+    track.onunmute = () => {
+      if (note.value === HELD) note.value = ''
     }
     mic.value = true
     try {
@@ -111,7 +146,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     return true
   }
   function deaf() {
-    if (track) track.onended = null
+    if (track) track.onended = track.onmute = track.onunmute = null
     track?.stop()
     track = undefined
     mic.value = false
@@ -127,39 +162,54 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     note.value = ''
     if (!muted.value) return mute(true)
     const mine = turn
+    if (!track && asking) note.value = 'Allow the microphone in your browser.'
     if (track || (await listen())) mute(false)
     else if (mine === turn) note.value = 'No microphone. Allow it for this site in your browser, then try again.'
   }
 
   // ---- Joining and leaving ----
-  async function join(where?: string, member = '') {
+  function join(where?: string, who = '') {
     if (status.value !== 'off') return
     status.value = 'joining'
     note.value = ''
     muted.value = true
     room.value = where ?? ''
     aloud.value = false
-    me = member
+    me = who
     const mine = ++turn
-    if (!(await listen()) && mine === turn) note.value = 'No microphone, so you can only listen.'
-    if (mine === turn) ask()
+    asking = undefined
+    ask()
+    void listen().then((ok) => {
+      if (!ok && mine === turn) note.value = 'No microphone, so you can only listen.'
+    })
   }
   function ask() {
     clearTimeout(joining)
-    joining = later(() => end('Voice could not be joined. Try again.'), JOIN)
+    joining = later(() => {
+      if (status.value === 'on') renewLater()
+      else end('Voice could not be joined. Try again.')
+    }, JOIN)
+    asked = muted.value
     // Not connected: it is asked again when the chat is back.
     tell({ t: 'voice', muted: muted.value, ...(room.value && { room: room.value }) })
   }
   function leave() {
     if (status.value === 'off') return
-    tell({ t: 'unvoice' })
     end('')
   }
-  function end(why: string) {
+  /** The pass still has a while to go. */
+  function renewLater() {
+    clearTimeout(joining)
+    clearTimeout(renewal)
+    joining = 0
+    renewal = later(ask, AGAIN)
+  }
+  /** Told: the server already knows. */
+  function end(why: string, told = false) {
     turn++
-    for (const x of [joining, alone, renewal]) clearTimeout(x)
-    if (status.value === 'joining' && joining) tell({ t: 'unvoice' })
-    joining = alone = renewal = 0
+    for (const x of [joining, alone, away, renewal]) clearTimeout(x)
+    if (status.value !== 'off' && !told) tell({ t: 'unvoice' })
+    joining = alone = away = renewal = last = 0
     status.value = 'off'
     hangUp()
     deaf()
@@ -182,29 +232,34 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     status.value = 'joining'
     clearTimeout(alone)
     alone = later(hangUp, ALONE)
+    clearTimeout(away)
+    away = later(() => end('The connection was lost.'), AWAY)
+    clearTimeout(renewal)
     clearTimeout(joining)
     joining = 0
   }
   /** The chat is back, or has changed. */
   function state(open: boolean, again: boolean) {
     if (status.value === 'off') return
-    if (!open) end('The chat was closed.')
+    if (!open) end('', true)
     else if (again && status.value === 'joining') ask()
   }
   function receive(m: Extract<FromServer, { t: 'voice' | 'unvoice' | 'sig' }>) {
-    if (status.value === 'off') return
-    if (m.t === 'unvoice') {
-      joining = 0
-      return end(m.why)
+    if (status.value === 'off') {
+      // Too late: the server must not think this page is there.
+      if (m.t === 'voice' && m.relay) tell({ t: 'unvoice' })
+      return
     }
+    if (m.t === 'unvoice') return m.kept && status.value === 'on' ? renewLater() : end(m.why, !m.kept)
     if (m.t === 'sig') return void signal(m)
     if (m.relay) {
-      for (const x of [joining, alone, renewal]) clearTimeout(x)
-      joining = alone = 0
+      for (const x of [joining, alone, away, renewal]) clearTimeout(x)
+      joining = alone = away = 0
       hangUp()
       relay = m.relay
       renewal = later(ask, RENEW)
       status.value = 'on'
+      if (muted.value !== asked) tell({ t: 'mute', on: muted.value })
       poll ||= setInterval(levels, 200) as unknown as number
     } else if (status.value !== 'on' || m.id !== id) return
     id = m.id
@@ -240,6 +295,8 @@ export function useVoice(tell: (m: FromClient) => boolean) {
       } else if (pc.connectionState === 'failed') again(to, l)
       else reached.delete(to)
     }
+    // A phone call, or the browser itself, can stop it.
+    l.audio.onpause = () => links.get(to) === l && l.audio.srcObject && play(l)
     l.timer = later(() => again(to, l), CONNECT)
     return l
   }
@@ -253,6 +310,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     clearTimeout(l.timer)
     l.pc.ontrack = l.pc.onconnectionstatechange = l.pc.onicecandidate = null
     l.pc.close()
+    l.audio.onpause = null
     l.audio.srcObject = null
   }
   /** Tries anew, ever more slowly. Only the one who calls does; the other waits for it. */
@@ -310,8 +368,11 @@ export function useVoice(tell: (m: FromClient) => boolean) {
   function feed(c: Caller | undefined) {
     const l = c && links.get(c.id)
     if (!l) return
+    const opened = l.audio.muted && c.hear
     l.audio.muted = !c.hear
-    l.audio.volume = volumes[c.member] ?? 1
+    l.audio.volume = volumes[keyOf(c)] ?? 1
+    // Sound that began muted may need asking for again.
+    if (opened && l.audio.srcObject) play(l)
     const what = (c.send && track) || null
     if (!l.sender || l.track === what) return
     l.track = what
@@ -342,18 +403,24 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     silent.value = false
     for (const l of links.values()) play(l)
   }
-  function volume(member: string, v: number) {
-    volumes[member] = v
+  function volume(key: string, v: number) {
+    volumes[key] = v
     feedAll()
   }
   function levels() {
-    const now = new Set<string>()
+    const now = new Set<string>(),
+      at = Date.now()
+    if (last && at - last > ASLEEP && !muted.value) {
+      mute(true)
+      note.value = 'You were muted while this device was asleep.'
+    }
+    last = at
     for (const c of callers.value) {
       const l = links.get(c.id),
         s = c.hear && l?.pc.getReceivers?.()[0]?.getSynchronizationSources?.()[0]
       if (!l || !s) continue
       // The last one stays listed for a while after it came.
-      if (s.timestamp !== l.heard && (s.audioLevel ?? 0) > LOUD) now.add(c.member)
+      if (s.timestamp !== l.heard && (s.audioLevel ?? 0) > LOUD) now.add(keyOf(c))
       l.heard = s.timestamp
     }
     if (ears && !muted.value) {
@@ -376,6 +443,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     volumes,
     note,
     silent,
+    tunable,
     join,
     leave,
     toggle,

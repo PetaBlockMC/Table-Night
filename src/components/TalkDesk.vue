@@ -10,6 +10,9 @@ const t = props.talk
 const players = computed(() => props.members.filter((m) => !m.isDm))
 const placeOf = (id: string) => t.state.value.places?.[id] ?? MAIN
 const here = (id: string) => !!t.state.value.online?.includes(id)
+const voiced = computed(
+  () => new Set(t.state.value.rooms.flatMap((r) => (r.voice ?? []).filter((x) => !x.dm).map((x) => x.id))),
+)
 const name = ref(''),
   open = ref(true)
 function add() {
@@ -61,7 +64,8 @@ function close() {
       <ul class="divide-y divide-base-300">
         <li v-for="m in players" :key="m.id" class="flex items-center gap-2 py-1.5">
           <i class="talk-lamp" :class="here(m.id) && 'lit'" /><span class="min-w-0 flex-1 break-words"
-            >{{ m.name }}<span class="sr-only">, {{ here(m.id) ? 'here' : 'away' }}</span></span
+            >{{ m.name }}<span class="sr-only">, {{ here(m.id) ? 'here' : 'away' }}</span
+            ><span v-if="voiced.has(m.id)" class="text-sm"> in voice</span></span
           ><select
             class="select w-auto max-w-[55%]"
             :aria-label="`Room for ${m.name}`"

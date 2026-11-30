@@ -93,7 +93,8 @@ const get = async (m: any) => {
 }
 const of = (t: string) => sent.filter((m) => m.t === t) as any[]
 async function on(callers: Caller[] = []) {
-  await v.join(undefined, 'me')
+  v.join(undefined, 'me')
+  await flushPromises()
   await get(voice(callers, { relay }))
 }
 beforeEach(() => {
@@ -111,6 +112,7 @@ beforeEach(() => {
   vi.stubGlobal('AudioContext', undefined)
   Object.defineProperty(navigator, 'mediaDevices', { value: { getUserMedia: ask }, configurable: true })
   v = useVoice((m) => up && !!sent.push(m))
+  sounds.length = 0
 })
 afterEach(() => {
   v.end('')
@@ -143,22 +145,22 @@ describe('joining', () => {
   it('left while the microphone was being asked for, lets go of it', async () => {
     let give!: (x: unknown) => void
     ask.mockReturnValue(new Promise((f) => (give = f)))
-    const joining = v.join()
+    v.join()
     v.leave()
     give({ getAudioTracks: () => [track], getTracks: () => [track] })
-    await joining
-    expect([track.stop.mock.calls.length, of('voice').length, v.status.value]).toEqual([1, 0, 'off'])
+    await flushPromises()
+    expect([track.stop.mock.calls.length, v.mic.value, v.status.value]).toEqual([1, false, 'off'])
   })
   it('refused, says why', async () => {
-    await v.join()
+    v.join()
     await get({ t: 'unvoice', why: 'Voice is full.' })
     expect([v.status.value, v.note.value, of('unvoice').length]).toEqual(['off', 'Voice is full.', 0])
-    // What comes after is for an earlier join.
+    // What comes after is too late, and the server is told so.
     await get(voice([], { relay }))
-    expect(v.status.value).toBe('off')
+    expect([v.status.value, of('unvoice').length]).toEqual(['off', 1])
   })
   it('without an answer, gives up', async () => {
-    await v.join()
+    v.join()
     vi.advanceTimersByTime(21_000)
     expect([v.status.value, of('unvoice').length]).toEqual(['off', 1])
   })
@@ -169,6 +171,38 @@ describe('joining', () => {
     await get(voice([], { relay }))
     vi.advanceTimersByTime(30_000)
     expect(v.status.value).toBe('on')
+  })
+})
+
+describe('a new pass', () => {
+  it('that is refused, or never comes, is asked for again while the call goes on', async () => {
+    await on([caller('z')])
+    vi.advanceTimersByTime(7.5 * 3600e3 + 1000)
+    await get({ t: 'unvoice', why: 'Try again.', kept: true })
+    expect([v.status.value, v.note.value]).toEqual(['on', ''])
+    vi.advanceTimersByTime(301_000)
+    expect(of('voice')).toHaveLength(3)
+    vi.advanceTimersByTime(25_000)
+    expect([v.status.value, of('unvoice').length]).toEqual(['on', 0])
+    vi.advanceTimersByTime(301_000)
+    expect(of('voice')).toHaveLength(4)
+  })
+})
+describe('the microphone', () => {
+  it('is not waited for', async () => {
+    ask.mockReturnValue(new Promise(() => {}))
+    await on([caller('z')])
+    expect([v.status.value, v.mic.value]).toEqual(['on', false])
+    void v.toggle()
+    await flushPromises()
+    expect([ask.mock.calls.length, v.note.value]).toEqual([1, expect.stringContaining('Allow')])
+  })
+  it('taken by something else says so, until it is back', async () => {
+    await on()
+    track.onmute()
+    expect(v.note.value).toContain('Something else')
+    track.onunmute()
+    expect(v.note.value).toBe('')
   })
 })
 
@@ -260,13 +294,40 @@ describe('trouble', () => {
     await get(voice([caller('z')], { id: 'j', relay }))
     expect([v.status.value, v.muted.value, Peer.all.length]).toEqual(['on', false, 2])
   })
+  it('a chat that stays away ends it, and lets go of the microphone', async () => {
+    await on([caller('z')])
+    await v.toggle()
+    up = false
+    v.lost()
+    // Muting still works meanwhile.
+    await v.toggle()
+    expect([v.muted.value, track.enabled]).toEqual([true, false])
+    vi.advanceTimersByTime(61_000)
+    expect([v.status.value, track.stop.mock.calls.length, v.note.value]).toEqual(['off', 1, 'The connection was lost.'])
+  })
+  it('waking up, nobody is heard by surprise', async () => {
+    await on()
+    await v.toggle()
+    vi.advanceTimersByTime(300)
+    vi.setSystemTime(Date.now() + 3600e3)
+    vi.advanceTimersByTime(300)
+    expect([v.muted.value, track.enabled, of('mute').at(-1)]).toEqual([true, false, { t: 'mute', on: true }])
+    expect(v.note.value).toContain('asleep')
+  })
+  it('sound that stopped, or was let through later, plays again', async () => {
+    await on([caller('z', { hear: false })])
+    const play = vi.spyOn(sounds[0], 'play')
+    Peer.all[0]!.ontrack!({ track: {} })
+    expect(play).toHaveBeenCalledTimes(1)
+    await get(voice([caller('z')]))
+    expect(play).toHaveBeenCalledTimes(2)
+    sounds[0].onpause()
+    expect(play).toHaveBeenCalledTimes(3)
+  })
   it('a closed chat ends it', async () => {
     await on()
     v.state(false, false)
-    expect([v.status.value, v.note.value]).toEqual(['off', 'The chat was closed.'])
-    v.note.value = ''
-    v.state(false, false)
-    expect(v.note.value).toBe('')
+    expect([v.status.value, v.note.value, track.stop.mock.calls.length]).toEqual(['off', '', 1])
   })
   it('an unplugged microphone mutes', async () => {
     await on([caller('z')])

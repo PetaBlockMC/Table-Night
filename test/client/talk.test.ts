@@ -153,6 +153,16 @@ describe('the connection', () => {
     vi.advanceTimersByTime(15_000)
     expect(Socket.all).toHaveLength(2)
   })
+  it('in voice, is noticed within seconds, even if the old one never closes', () => {
+    talk.voice.status.value = 'on'
+    const lost = now()
+    lost.close = () => {}
+    vi.advanceTimersByTime(10_000)
+    expect([talk.online.value, talk.voice.status.value]).toEqual([false, 'joining'])
+    vi.advanceTimersByTime(5000)
+    expect(Socket.all).toHaveLength(2)
+    talk.voice.status.value = 'off'
+  })
   it('a pong keeps it alive', () => {
     vi.advanceTimersByTime(30_000)
     now().onmessage!({ data: 'pong' })

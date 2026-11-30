@@ -162,6 +162,39 @@ describe('joining voice', () => {
     }
     expect(t.pipIn.of('voice')).toEqual([])
     expect(t.dm.state().rooms[0]!.voice).toEqual([])
+    // Nothing was used up.
+    const { count } = (await DB.prepare('SELECT count FROM chat_usage WHERE scope = ?')
+      .bind(`voice:${t.campaign}`)
+      .first<{ count: number }>())!
+    expect(count).toBe(0)
+  })
+  it('keeps what they had when a new pass is refused, and all of it with one', async () => {
+    const t = await playing(),
+      give = answer
+    await t.dm.speak({ muted: false })
+    await t.dm.do({ t: 'aloud', on: true })
+    await t.dm.do({ t: 'stand', room: t.crypt })
+    answer = () => new Response('no', { status: 500 })
+    await t.dm.do({ t: 'voice', muted: false, room: t.crypt })
+    expect(t.dm.of('unvoice').at(-1)).toMatchObject({ kept: true })
+    expect([ended, t.dm.state().rooms.find((r) => r.id === t.crypt)!.voice!.length]).toEqual([[], 1])
+    // Muted and moved since it was asked for.
+    answer = give
+    await t.dm.do({ t: 'mute', on: true })
+    await t.dm.do({ t: 'voice', muted: false, room: 'main' })
+    expect(t.dm.voice()).toMatchObject({ room: t.crypt, all: true })
+    expect(t.dm.state().rooms.find((r) => r.id === t.crypt)!.voice).toMatchObject([{ muted: true }])
+    expect(ended).toEqual(['user1'])
+  })
+  it('too often in a day by one person is refused, and nobody else', async () => {
+    const t = await playing()
+    await DB.prepare("INSERT OR REPLACE INTO chat_usage VALUES (?, date('now'), 100000)")
+      .bind(`voice:${t.campaign}:${t.id('Pip')}`)
+      .run()
+    await t.pipIn.do({ t: 'voice', muted: true })
+    expect(t.pipIn.of('unvoice').at(-1)!.why).toContain('tomorrow')
+    await t.moIn.speak()
+    expect(t.moIn.of('voice').length).toBeGreaterThan(0)
   })
   it('is refused when the site has no relay', async () => {
     const t = await playing()
@@ -329,6 +362,7 @@ describe('the DM in voice', () => {
     const t = await playing()
     await t.dm.speak({ room: t.crypt })
     expect(t.dm.voice().room).toBe(t.crypt)
+    await t.dm.do({ t: 'unvoice' })
     await t.dm.speak({ room: 'nowhere' })
     expect(t.dm.voice().room).toBe('main')
   })

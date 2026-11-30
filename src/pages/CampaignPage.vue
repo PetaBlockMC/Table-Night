@@ -502,11 +502,15 @@ const url = computed(() => linkFor('me', props.token))
       @deleted="deleted"
     />
     <TalkDock
-      v-if="pinned && talk.state.value.open"
+      v-if="
+        talk.state.value.open &&
+        (pinned || ((talk.voice.status.value !== 'off' || talk.voice.note.value) && tab !== 'talk'))
+      "
       :talk="talk"
       :is-dm="state.me.isDm"
       :on-tab="tab === 'talk'"
       :members="state.members"
+      :me="state.me.id"
       @full="go('talk')"
     />
     <ChatTab

@@ -24,6 +24,7 @@ export interface Attached {
 }
 const CLOSED: TalkState = { t: 'state', open: false, locked: false, rooms: [], room: null }
 const REPLY = 10_000,
+  QUICK = 4000,
   BEAT = 5000,
   OFFLINE = 'Not connected. Trying again.'
 
@@ -59,7 +60,8 @@ export function useTalk(token: string) {
     late = 0,
     waiting = 0,
     calling: AbortController | undefined,
-    beats = 0
+    beats = 0,
+    over = (_: WebSocket, _code?: number) => {}
   const voice = useVoice((m) => {
     if (ws?.readyState !== WebSocket.OPEN) return false
     ws.send(JSON.stringify(m))
@@ -170,16 +172,19 @@ export function useTalk(token: string) {
     s.onmessage = (e) => {
       if (s !== ws) return
       clearTimeout(late)
+      late = 0
       if (e.data !== 'pong') receive(JSON.parse(e.data as string) as FromServer)
     }
-    s.onclose = (e) => {
-      if (s !== ws) return
+    s.onclose = (e) => over(s, e.code)
+    over = (x, code) => {
+      if (x !== ws) return
       ws = undefined
       online.value = false
       clearTimeout(late)
+      late = 0
       clearTimeout(waiting)
       voice.lost()
-      if (e.code === GONE) {
+      if (code === GONE) {
         if (pending.value) unsaid('Your message may not have been sent.')
         ended.value = true
         state.value = CLOSED
@@ -275,13 +280,17 @@ export function useTalk(token: string) {
     watching.value += on ? 1 : -1
     read()
   }
-  const hangUp = () => ws?.close()
+  // A dead connection may take a minute to say it has closed.
+  function hangUp() {
+    const s = ws
+    s?.close()
+    if (s) over(s)
+  }
   // A dead connection can look alive for minutes, above all after a phone wakes up.
   function check() {
     if (ws?.readyState === WebSocket.OPEN) {
       ws.send('ping')
-      clearTimeout(late)
-      late = setTimeout(hangUp, voice.status.value === 'on' ? BEAT : REPLY) as unknown as number
+      late ||= setTimeout(hangUp, voice.status.value === 'on' ? QUICK : REPLY) as unknown as number
     } else if (!ws) {
       tries = 0
       connect()

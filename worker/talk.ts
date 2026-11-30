@@ -19,7 +19,7 @@ import {
 } from '../shared/talk'
 import { MAX_MEMBERS } from '../shared/types'
 import { dropPictures, keepPictures } from './pictureCleanup'
-import { ALL_VOICE, LIMITS, spend } from './quota'
+import { ALL_VOICE, LIMITS, refund, spend } from './quota'
 import { canCall, endPass, relayOnly, relayPass } from './relay'
 
 interface Who {
@@ -44,7 +44,8 @@ interface Voice {
   room: string
   all: boolean
 }
-type Seat = [WebSocket, Who & { voice: Voice }]
+/** Someone in voice, and the room they are in. */
+type Seat = [WebSocket, Who & { voice: Voice }, string]
 interface RoomRow {
   id: string
   name: string
@@ -238,8 +239,7 @@ export class TableTalk extends DurableObject<Env> {
       ),
       guests = this.rows<{ room: string; member: string }>('SELECT room, member FROM guests'),
       online = [...new Set(people.filter(([, w]) => !w.dm).map(([, w]) => w.id))],
-      seats = this.seats(people),
-      spot = new Map(seats.map(([ws, w]) => [ws, this.spot(w)]))
+      seats = this.seats(people)
     for (const [ws, w] of to) {
       const may = (r: RoomRow) => w.dm || !!r.open || guests.some((g) => g.room === r.id && g.member === w.id)
       this.send(ws, {
@@ -254,7 +254,7 @@ export class TableTalk extends DurableObject<Env> {
           open: !!r.open,
           here: online.filter((id) => (places[id] ?? MAIN) === r.id),
           voice: seats
-            .filter(([x]) => spot.get(x) === r.id)
+            .filter(([, , spot]) => spot === r.id)
             .map(([, x]) => ({ id: x.id, dm: x.dm, muted: x.voice.muted })),
           ...(w.dm && { guests: guests.filter((g) => g.room === r.id).map((g) => g.member) }),
         })),
@@ -373,7 +373,10 @@ export class TableTalk extends DurableObject<Env> {
   // ---- Voice ----
   // Browsers connect to each other through the relay. Who may connect to whom is decided here, from where everyone is.
   private seats(people = this.people()): Seat[] {
-    return people.filter((p): p is Seat => !!p[1].voice).sort(([, a], [, b]) => a.seq! - b.seq!)
+    return people
+      .filter((p): p is [WebSocket, Who & { voice: Voice }] => !!p[1].voice)
+      .sort(([, a], [, b]) => a.seq! - b.seq!)
+      .map(([ws, w]) => [ws, w, this.spot(w)])
   }
   /** The room their voice is in. */
   private spot(w: Who & { voice: Voice }): string {
@@ -381,8 +384,8 @@ export class TableTalk extends DurableObject<Env> {
     return this.rows('SELECT 1 FROM rooms WHERE id = ?', w.voice.room).length ? w.voice.room : MAIN
   }
   /** What one is to another, or null if they are nothing. The DM stays connected to all, so moving about takes no time. */
-  private link([, me]: Seat, [, x]: Seat): Caller | null {
-    const near = this.spot(me) === this.spot(x),
+  private link([, me, here]: Seat, [, x, there]: Seat): Caller | null {
+    const near = here === there,
       hear = near || (x.dm && x.voice.all)
     if (!near && !me.dm && !x.dm) return null
     return {
@@ -399,7 +402,7 @@ export class TableTalk extends DurableObject<Env> {
     return {
       t: 'voice',
       id,
-      room: this.spot(me[1]),
+      room: me[2],
       all,
       callers: seats.flatMap((x) => (x[0] === me[0] ? [] : (this.link(me, x) ?? []))),
     }
@@ -408,7 +411,10 @@ export class TableTalk extends DurableObject<Env> {
     const who = ws.deserializeAttachment() as Who,
       mine = (w: Who) => w.id === who.id && w.dm === who.dm,
       full = () => this.seats().filter(([, w]) => !mine(w)).length >= MAX_VOICE,
-      not = (why: string) => this.send(ws, { t: 'unvoice', why })
+      not = (why: string) => {
+        const kept = !!(ws.deserializeAttachment() as Who | null)?.voice
+        this.send(ws, { t: 'unvoice', why, ...(kept && { kept }) })
+      }
     if (!this.talk.open) return not('The chat is closed.')
     if (!canCall(this.env)) return not('Voice is not set up on this site.')
     if (full()) return not(`Voice is full (${MAX_VOICE}).`)
@@ -419,18 +425,21 @@ export class TableTalk extends DurableObject<Env> {
       const w = ws.deserializeAttachment() as Who | null
       return w && ws.readyState === WebSocket.OPEN && w.asking === asking ? w : null
     }
-    let pass
+    const charges = [
+      { scope: `voice:${who.campaign}:${who.id}`, max: LIMITS.voicePerPerson },
+      { scope: `voice:${who.campaign}`, max: LIMITS.voicePerCampaign },
+      { scope: ALL_VOICE, max: LIMITS.voicePerSite },
+    ]
+    let pass,
+      paid = false
     try {
-      if (
-        await spend({ env: this.env }, [
-          { scope: `voice:${who.campaign}`, max: LIMITS.voicePerCampaign },
-          { scope: ALL_VOICE, max: LIMITS.voicePerSite },
-        ])
-      )
+      if (await spend({ env: this.env }, charges))
         return still() && not('Voice has been joined too often today. Try again tomorrow.')
+      paid = true
       pass = await relayPass(this.env)
     } catch (e) {
       console.error(JSON.stringify({ message: 'voice not started', error: String(e) }))
+      if (paid) this.ctx.waitUntil(refund({ env: this.env }, charges).catch(() => {}))
       return still() && not('Voice could not be started. Try again.')
     }
     // Much may have happened meanwhile.
@@ -443,12 +452,14 @@ export class TableTalk extends DurableObject<Env> {
     }
     for (const [x, o] of this.seats())
       if (mine(o)) this.leave(x, x === ws ? undefined : 'You joined voice somewhere else.')
+    // A new pass changes nothing else.
     const voice: Voice = {
-      id: crypto.randomUUID(),
       muted: m.muted !== false,
-      pass: pass.username,
       room: isId(m.room) ? m.room : MAIN,
       all: false,
+      ...w.voice,
+      id: crypto.randomUUID(),
+      pass: pass.username,
     }
     const { asking: _, voice: __, ...rest } = w
     ws.serializeAttachment({ ...rest, voice })
@@ -627,15 +638,14 @@ export class TableTalk extends DurableObject<Env> {
       case 'stand': {
         const v = w.voice
         if (!v) return
-        ws.serializeAttachment({
-          ...w,
-          voice: {
-            ...v,
-            ...(m.t === 'mute' && { muted: m.on !== false }),
-            ...(m.t === 'aloud' && { all: m.on === true }),
-            ...(m.t === 'stand' && { room: this.room(m.room).id }),
-          },
-        })
+        const voice = {
+          ...v,
+          ...(m.t === 'mute' && { muted: m.on !== false }),
+          ...(m.t === 'aloud' && { all: m.on === true }),
+          ...(m.t === 'stand' && { room: this.room(m.room).id }),
+        }
+        if (voice.muted === v.muted && voice.all === v.all && voice.room === v.room) return
+        ws.serializeAttachment({ ...w, voice })
         return this.tell()
       }
       case 'sig': {

@@ -4,3 +4,6 @@ TURNSTILE_HOSTNAMES=example.com
 PUBLIC_URL=http://localhost:5173
 # Signs picture passes. Any long random value.
 PICTURE_SECRET=local-development-only
+# Voice. Leave empty to go without, or use a TURN key from Cloudflare's Realtime dashboard.
+TURN_KEY_ID=
+TURN_KEY_TOKEN=

@@ -1244,7 +1244,75 @@ header.on-art .sheet {
 }
 .talk-bar .btn {
   flex-shrink: 0;
-  margin-inline: 0.5rem;
+  margin-inline: 0.25rem;
+}
+.talk-said-so {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 1rem;
+  font-weight: 700;
+}
+@media (max-width: 26rem) {
+  .talk-bar .btn {
+    padding-inline: 0.5rem;
+  }
+}
+
+.voice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.5rem;
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1.5px solid var(--color-base-300);
+}
+.voice-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.2rem;
+}
+.voice-faces .face {
+  width: 2rem;
+  height: 2rem;
+}
+.voice-faces .speaking .face {
+  box-shadow:
+    0 0 0 2px var(--color-base-100),
+    0 0 0 5px var(--color-success);
+}
+.voice-faces .muted .face {
+  opacity: 0.75;
+}
+.voice-faces .muted {
+  position: relative;
+}
+.voice-faces .muted::after {
+  content: '';
+  position: absolute;
+  inset: 0 45%;
+  width: 3px;
+  background: var(--color-error);
+  transform: rotate(45deg);
+}
+.voice-faces .waiting .face {
+  opacity: 0.4;
+}
+.voice-tune {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.25rem 1rem;
+  max-height: 8rem;
+  overflow-y: auto;
+}
+.voice-tune label {
+  display: grid;
+  grid-template-columns: 5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
 }
 
 .face {

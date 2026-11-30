@@ -2,6 +2,7 @@
 import TalkDesk from './TalkDesk.vue'
 import TalkRoom from './TalkRoom.vue'
 import TalkRooms from './TalkRooms.vue'
+import VoiceBar from './VoiceBar.vue'
 import { computed, watch } from 'vue'
 import { pin, pinned, type Talk } from '../lib/talk'
 import type { Member } from '../../shared/types'
@@ -37,8 +38,8 @@ const company = computed(() => {
       <h2 class="text-3xl">Table talk</h2>
       <template v-if="isDm">
         <p class="mt-2 max-w-prose">
-          A live chat for game time, with open rooms, private rooms, and you moving people between them. Players see it
-          the moment you open it. Messages are deleted when you close it, or after a day without one.
+          A live chat with voice for game time, with open rooms, private rooms, and you moving people between them.
+          Players see it the moment you open it. Messages are deleted when you close it, or after a day without one.
         </p>
         <button class="btn btn-primary mt-4" :disabled="!t.online.value" @click="t.send({ t: 'open' })">
           {{ t.online.value ? 'Open the chat' : 'Connecting…' }}
@@ -66,6 +67,7 @@ const company = computed(() => {
           </button>
         </header>
         <div class="talk-doors"><TalkRooms :talk="t" :is-dm="isDm" @choose="t.look" /></div>
+        <VoiceBar :talk="t" :is-dm="isDm" :members="members" :me="me" />
         <TalkRoom :talk="t" :is-dm="isDm" :members="members" />
       </section>
     </div>

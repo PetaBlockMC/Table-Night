@@ -99,12 +99,12 @@ export type FromServer =
   | { t: 'gone'; room: string; id: number }
   /** Someone's name or avatar changed. */
   | { t: 'party' }
-  /** A message sent again was already heard. */
   /** You are in voice. The relay comes once, when you join. */
   | { t: 'voice'; id: string; room: string; all: boolean; callers: Caller[]; relay?: Relay }
-  /** You are no longer in voice, or couldn't join. */
-  | { t: 'unvoice'; why: string }
+  /** You are no longer in voice, or couldn't join. Kept: only a new pass was refused. */
+  | { t: 'unvoice'; why: string; kept?: true }
   | ({ t: 'sig'; from: string } & Signal)
+  /** A message sent again was already heard. */
   | { t: 'ok'; key: string }
   | { t: 'no'; error: string; key?: string }
 export type FromClient =

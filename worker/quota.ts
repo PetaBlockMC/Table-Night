@@ -15,6 +15,7 @@ export const LIMITS = {
   avatarsPerCampaign: 20,
   // Passes to the voice relay, whose traffic is paid for.
   voicePerCampaign: 300,
+  voicePerPerson: 40,
   voicePerSite: 2000,
   // A month of these stays under the 5,000 free re-encodes.
   picturesPerSite: 140,
