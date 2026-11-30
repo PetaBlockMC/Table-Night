@@ -1,0 +1,402 @@
+/* Looks a DM can choose, see shared/themes.ts. Each paints over what style.css sets. Nothing here is downloaded
+   until its theme is in use. Fixed spots on the paintings are percentages of them. */
+@import '@fontsource/metamorphous/latin-400.css';
+@import '@fontsource/medievalsharp/latin-400.css';
+@import '@fontsource/el-messiri/latin-600.css';
+@import '@fontsource/macondo/latin-400.css';
+
+/* ---- gothic ---- */
+:root[data-realm='gothic'] {
+  --color-base-100: #ece7e3;
+  --color-base-200: #ddd5d1;
+  --color-base-300: #b5a9a6;
+  --color-base-content: #1c1719;
+  --color-primary: #2f4257;
+  --color-primary-content: #f7f2ee;
+  --color-secondary: #8a1528;
+  --color-secondary-content: #fff3ee;
+  --color-accent: #2f4257;
+  --color-accent-content: #f7f2ee;
+  --color-info: #2f4257;
+  --color-info-content: #f7f2ee;
+  --color-neutral: #1c1719;
+  --color-neutral-content: #ece7e3;
+  --font-display: 'Metamorphous', serif;
+  --display-weight: 400;
+  --void: #100c10;
+  --earth: #0b090b;
+  --trail: #8a1528;
+  --label-on: #2f4257;
+  --divider: '❦ ✦ ❦';
+  --door: url('./art/gothic/door.webp');
+  --cavern: url('./art/gothic/cavern.webp');
+  --eye: url('./art/gothic/eye.webp');
+  --ember: #ffd08a;
+  --ember-glow: #ff8a3a;
+  --mote: #ffd9a0;
+  --mote-glow: #ff9a3c;
+  --crystal: #c8142838;
+  --mist-tint: brightness(0.8);
+  --edge-x: repeating-linear-gradient(60deg, var(--ink) 0 4px, transparent 4px 11px);
+  --edge-x2: repeating-linear-gradient(-60deg, var(--ink) 0 4px, transparent 4px 11px);
+  --edge-y: repeating-linear-gradient(30deg, var(--ink) 0 4px, transparent 4px 11px);
+  --edge-y2: repeating-linear-gradient(-30deg, var(--ink) 0 4px, transparent 4px 11px);
+}
+[data-realm='gothic'] .scene {
+  --sky: url('./art/gothic/sky.webp');
+  --far: url('./art/gothic/far.webp');
+  --near: url('./art/gothic/near.webp');
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-realm='gothic'] {
+    --color-base-100: #18171d;
+    --color-base-200: #100f14;
+    --color-base-300: #494551;
+    --color-base-content: #ece4df;
+    --color-primary: #ec9097;
+    --color-primary-content: #2b0508;
+    --color-secondary: #dcc48f;
+    --color-secondary-content: #2a1d05;
+    --color-accent: #ec9097;
+    --color-accent-content: #2b0508;
+    --color-info: #ec9097;
+    --color-info-content: #2b0508;
+    --color-neutral: #ece4df;
+    --color-neutral-content: #18171d;
+    --color-error: #f2a07f;
+  }
+  [data-realm='gothic'] .scene {
+    --sky: url('./art/gothic/sky-night.webp');
+    --far: url('./art/gothic/far-night.webp');
+    --near: url('./art/gothic/near-night.webp');
+  }
+}
+[data-realm='gothic'] .hearths {
+  left: 7%;
+  top: 62%;
+  width: 32%;
+}
+[data-realm='gothic'] .fire {
+  left: 76.8%;
+  top: 54%;
+}
+[data-realm='gothic'] .sparks {
+  left: 87%;
+  top: 70%;
+}
+[data-realm='gothic'] .crystals {
+  top: 8%;
+  width: 38%;
+  height: 50%;
+}
+[data-realm='gothic'] .eye {
+  left: 58.36%;
+  top: 60.03%;
+}
+[data-realm='gothic'] .weather {
+  display: block;
+}
+[data-realm='gothic'] .weather b {
+  background: #cfc6c2;
+  animation-name: fall;
+}
+
+/* ---- norse ---- */
+:root[data-realm='norse'] {
+  --color-base-100: #eef2f3;
+  --color-base-200: #dde6e9;
+  --color-base-300: #adbec6;
+  --color-base-content: #16222a;
+  --color-primary: #1f4e6b;
+  --color-primary-content: #f2faff;
+  --color-secondary: #96380f;
+  --color-secondary-content: #fff4ec;
+  --color-accent: #1f4e6b;
+  --color-accent-content: #f2faff;
+  --color-info: #1f4e6b;
+  --color-info-content: #f2faff;
+  --color-neutral: #16222a;
+  --color-neutral-content: #eef2f3;
+  --font-display: 'MedievalSharp', serif;
+  --display-weight: 400;
+  --void: #0a1118;
+  --earth: #080d12;
+  --trail: #a03c10;
+  --label-on: #1f4e6b;
+  --divider: '◆ ✧ ◆';
+  --door: url('./art/norse/door.webp');
+  --cavern: url('./art/norse/cavern.webp');
+  --eye: url('./art/norse/eye.webp');
+  --mote: #c4f0ff;
+  --mote-glow: #58c2ff;
+  --crystal: #58b4ff3d;
+
+  --edge-x: repeating-linear-gradient(
+    90deg,
+    var(--ink) 0 14px,
+    transparent 14px 17px,
+    var(--ink) 17px 20px,
+    transparent 20px 23px
+  );
+  --edge-x2: var(--edge-x);
+  --edge-y: repeating-linear-gradient(
+    0deg,
+    var(--ink) 0 14px,
+    transparent 14px 17px,
+    var(--ink) 17px 20px,
+    transparent 20px 23px
+  );
+  --edge-y2: var(--edge-y);
+}
+[data-realm='norse'] .scene {
+  --sky: url('./art/norse/sky.webp');
+  --far: url('./art/norse/far.webp');
+  --near: url('./art/norse/near.webp');
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-realm='norse'] {
+    --color-base-100: #131d26;
+    --color-base-200: #0c141b;
+    --color-base-300: #3d505e;
+    --color-base-content: #e6eef2;
+    --color-primary: #8fd0ee;
+    --color-primary-content: #04202e;
+    --color-secondary: #f2a56f;
+    --color-secondary-content: #2e1402;
+    --color-accent: #8fd0ee;
+    --color-accent-content: #04202e;
+    --color-info: #8fd0ee;
+    --color-info-content: #04202e;
+    --color-neutral: #e6eef2;
+    --color-neutral-content: #131d26;
+  }
+  [data-realm='norse'] .scene {
+    --sky: url('./art/norse/sky-night.webp');
+    --far: url('./art/norse/far-night.webp');
+    --near: url('./art/norse/near-night.webp');
+  }
+}
+[data-realm='norse'] .hearths {
+  left: 14%;
+  top: 64%;
+  width: 26%;
+}
+[data-realm='norse'] .fire {
+  left: 63.6%;
+  top: 60%;
+}
+[data-realm='norse'] .sparks {
+  left: 73.6%;
+  top: 74%;
+}
+[data-realm='norse'] .crystals {
+  left: 6%;
+  top: 43%;
+}
+[data-realm='norse'] .eye {
+  left: 71.44%;
+  top: 61.46%;
+}
+[data-realm='norse'] .weather {
+  display: block;
+}
+[data-realm='norse'] .weather b {
+  background: #fff;
+  animation-name: fall;
+}
+
+/* ---- desert ---- */
+:root[data-realm='desert'] {
+  --color-base-100: #f8ecd5;
+  --color-base-200: #eddbb9;
+  --color-base-300: #cdb184;
+  --color-base-content: #2c1a10;
+  --color-primary: #23407c;
+  --color-primary-content: #fff8e6;
+  --color-secondary: #9c3c17;
+  --color-secondary-content: #fff6e6;
+  --color-accent: #23407c;
+  --color-accent-content: #fff8e6;
+  --color-info: #23407c;
+  --color-info-content: #fff8e6;
+  --color-neutral: #2c1a10;
+  --color-neutral-content: #f8ecd5;
+  --font-display: 'El Messiri', serif;
+  --void: #140f16;
+  --earth: #0f0a0a;
+  --trail: #9c3c17;
+  --label-on: #23407c;
+  --divider: '✦ ☾ ✦';
+  --door: url('./art/desert/door.webp');
+  --cavern: url('./art/desert/cavern.webp');
+  --eye: url('./art/desert/eye.webp');
+  --mote: #b8fff4;
+  --mote-glow: #2ec7c0;
+  --crystal: #2ec7c038;
+  --mist-tint: sepia(0.8) saturate(1.6) brightness(0.95);
+  --edge-x: repeating-linear-gradient(90deg, var(--ink) 0 5px, transparent 5px 10px);
+  --edge-x2: var(--edge-x);
+  --edge-y: repeating-linear-gradient(0deg, var(--ink) 0 5px, transparent 5px 10px);
+  --edge-y2: var(--edge-y);
+}
+[data-realm='desert'] .scene {
+  --sky: url('./art/desert/sky.webp');
+  --far: url('./art/desert/far.webp');
+  --near: url('./art/desert/near.webp');
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-realm='desert'] {
+    --color-base-100: #1a1a33;
+    --color-base-200: #121225;
+    --color-base-300: #484a72;
+    --color-base-content: #f4e6cc;
+    --color-primary: #62d2cb;
+    --color-primary-content: #03211f;
+    --color-secondary: #f2ad6e;
+    --color-secondary-content: #2e1503;
+    --color-accent: #62d2cb;
+    --color-accent-content: #03211f;
+    --color-info: #62d2cb;
+    --color-info-content: #03211f;
+    --color-neutral: #f4e6cc;
+    --color-neutral-content: #1a1a33;
+  }
+  [data-realm='desert'] .scene {
+    --sky: url('./art/desert/sky-night.webp');
+    --far: url('./art/desert/far-night.webp');
+    --near: url('./art/desert/near-night.webp');
+  }
+}
+[data-realm='desert'] .hearths {
+  left: 13%;
+  top: 55%;
+  width: 28%;
+}
+[data-realm='desert'] .fire {
+  left: 65.5%;
+  top: 54%;
+}
+[data-realm='desert'] .sparks {
+  left: 75.5%;
+  top: 70%;
+}
+[data-realm='desert'] .eye {
+  left: 59.3%;
+  top: 49.74%;
+}
+[data-realm='desert'] .weather {
+  display: block;
+}
+[data-realm='desert'] .weather b {
+  width: calc(var(--s) * 4);
+  height: 1px;
+  border-radius: 0;
+  background: #ffdf9e;
+  animation-name: blow;
+}
+
+/* ---- fey ---- */
+:root[data-realm='fey'] {
+  --color-base-100: #f0f1e1;
+  --color-base-200: #e1e6cc;
+  --color-base-300: #b2bd96;
+  --color-base-content: #1c2418;
+  --color-primary: #5a2f66;
+  --color-primary-content: #fdf4ff;
+  --color-secondary: #795000;
+  --color-secondary-content: #fff8e2;
+  --color-accent: #5a2f66;
+  --color-accent-content: #fdf4ff;
+  --color-info: #5a2f66;
+  --color-info-content: #fdf4ff;
+  --color-neutral: #1c2418;
+  --color-neutral-content: #f0f1e1;
+  --font-display: 'Macondo', serif;
+  --display-weight: 400;
+  --void: #0b120f;
+  --earth: #080d0a;
+  --trail: #6a2f70;
+  --label-on: #5a2f66;
+  --divider: '❀ ✿ ❀';
+  --door: url('./art/fey/door.webp');
+  --cavern: url('./art/fey/cavern.webp');
+  --eye: url('./art/fey/eye.webp');
+  --ember: #fff0a8;
+  --ember-glow: #ffc94a;
+  --mote: #fff0a8;
+  --mote-glow: #ffc94a;
+  --crystal: #ffc94a33;
+
+  --edge-x: repeating-linear-gradient(
+    90deg,
+    var(--ink) 0 2px,
+    transparent 2px 7px,
+    var(--ink) 7px 16px,
+    transparent 16px 21px
+  );
+  --edge-x2: var(--edge-x);
+  --edge-y: repeating-linear-gradient(
+    0deg,
+    var(--ink) 0 2px,
+    transparent 2px 7px,
+    var(--ink) 7px 16px,
+    transparent 16px 21px
+  );
+  --edge-y2: var(--edge-y);
+}
+[data-realm='fey'] .scene {
+  --sky: url('./art/fey/sky.webp');
+  --far: url('./art/fey/far.webp');
+  --near: url('./art/fey/near.webp');
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-realm='fey'] {
+    --color-base-100: #211a2b;
+    --color-base-200: #17121f;
+    --color-base-300: #51445f;
+    --color-base-content: #f1e9f3;
+    --color-primary: #b9e08d;
+    --color-primary-content: #14240a;
+    --color-secondary: #f0c66e;
+    --color-secondary-content: #2c1c00;
+    --color-accent: #b9e08d;
+    --color-accent-content: #14240a;
+    --color-info: #b9e08d;
+    --color-info-content: #14240a;
+    --color-neutral: #f1e9f3;
+    --color-neutral-content: #211a2b;
+  }
+  [data-realm='fey'] .scene {
+    --sky: url('./art/fey/sky-night.webp');
+    --far: url('./art/fey/far-night.webp');
+    --near: url('./art/fey/near-night.webp');
+  }
+}
+[data-realm='fey'] .hearths {
+  left: 17%;
+  top: 64%;
+  width: 28%;
+}
+[data-realm='fey'] .fire {
+  left: 69%;
+  top: 66%;
+  width: 28%;
+  height: 38%;
+}
+[data-realm='fey'] .sparks {
+  left: 78%;
+  top: 76%;
+  width: 10%;
+}
+[data-realm='fey'] .eye {
+  left: 60.1%;
+  top: 55.73%;
+}
+[data-realm='fey'] .weather {
+  display: block;
+}
+[data-realm='fey'] .weather b {
+  background: #fff3b0;
+  box-shadow: 0 0 8px 2px #ffd75e;
+  animation-name: wander;
+}

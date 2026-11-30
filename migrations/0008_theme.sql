@@ -1,0 +1,1 @@
+ALTER TABLE campaigns ADD COLUMN theme TEXT NOT NULL DEFAULT 'road';
