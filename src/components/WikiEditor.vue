@@ -4,6 +4,7 @@ import DraftOffer from './DraftOffer.vue'
 import RichEditor from './RichEditorLazy'
 import { api, message } from '../lib/api'
 import { useRun } from '../lib/run'
+import PassImage from './PassImage.vue'
 import { PICTURE_TYPES, refuse, uploadPicture } from '../lib/upload'
 import { useWriting } from '../lib/writing'
 import { fromText, MAX_CAPTION, PAGE_BYTES } from '../../shared/richtext'
@@ -117,12 +118,14 @@ function removeCover() {
         <div class="cover-edit space-y-2">
           <p class="font-bold">Cover picture (optional)</p>
           <template v-if="form.extra!.cover">
-            <img :src="`/i/${form.extra!.cover}`" alt="" class="max-h-48 max-w-full" />
+            <PassImage :id="form.extra!.cover" alt="" class="max-h-48 max-w-full" />
             <label class="block"
               ><span>What it shows, for people who can't see it</span
               ><input v-model="form.extra!.alt" name="cover-alt" :maxlength="MAX_CAPTION" class="input mt-1 w-full"
             /></label>
-            <p class="text-sm">Anyone with a picture's address can see it.</p>
+            <p class="text-sm">
+              Pictures can be seen by everyone in the campaign who has the picture's address, even on hidden pages.
+            </p>
           </template>
           <progress
             v-if="share !== null"

@@ -247,7 +247,9 @@ defineExpose({ editor })
       <progress v-else class="progress w-32" :value="u.share" max="1" :aria-label="`Uploading ${u.file.name}`" />
     </div>
     <p v-if="fullUp" role="alert" class="px-3 pt-2 font-bold text-error">Use at most {{ MAX_PICTURES }} pictures.</p>
-    <p v-if="hasPictures" class="px-3 pt-2 text-sm">Anyone with a picture's address can see it.</p>
+    <p v-if="hasPictures" class="px-3 pt-2 text-sm">
+      Pictures can be seen by everyone in the campaign who has the picture's address, even on hidden pages.
+    </p>
     <EditorContent :editor="editor" />
     <p v-if="problem" role="alert" class="px-3 pb-2 font-bold text-error">{{ problem }}</p>
     <p v-else-if="length >= 18000" class="px-3 pb-2 text-sm">

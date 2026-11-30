@@ -8,6 +8,7 @@ vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()
 const upload = vi.hoisted(() => vi.fn())
 vi.mock('../../src/lib/upload', async (original) => ({ ...(await original<object>()), uploadPicture: upload }))
 import { ApiError } from '../../src/lib/api'
+import { startPass } from '../../src/lib/pass'
 import { asking } from '../../src/lib/ask'
 import WikiTab from '../../src/components/WikiTab.vue'
 import UpdatesPanel from '../../src/components/UpdatesPanel.vue'
@@ -167,7 +168,12 @@ describe('reading', () => {
     pages.a!.cover = { id: 'p'.repeat(32), alt: 'Castle', width: 800, height: 400 }
     const w = await open()
     expect(w.get('.cover img').attributes()).toMatchObject({ src: `/i/${'p'.repeat(32)}`, alt: 'Castle', width: '800' })
-    await w.get('.cover img').trigger('error')
+    const stop = startPass('key')
+    for (let i = 0; i < 2; i++) {
+      await w.get('.cover img').trigger('error')
+      await flushPromises()
+    }
+    stop()
     expect(w.find('.cover img').exists()).toBe(false)
   })
   it('begins with a drop capital only when there is a letter to draw', async () => {

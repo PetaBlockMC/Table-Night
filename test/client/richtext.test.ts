@@ -1,5 +1,8 @@
-import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()), api: async () => ({ ok: true }) }))
+import { startPass } from '../../src/lib/pass'
 import RichDoc from '../../src/components/RichDoc.vue'
 import {
   checkDoc,
@@ -226,7 +229,12 @@ describe('RichDoc', () => {
     expect(w.get('figcaption').text()).toBe('The valley')
     await w.get('button').trigger('click')
     expect(w.emitted('page')).toEqual([[PAGE]])
-    await img.trigger('error')
+    const stop = startPass('key')
+    for (let i = 0; i < 2; i++) {
+      await w.get('figure img').trigger('error')
+      await flushPromises()
+    }
+    stop()
     expect(w.find('img').exists()).toBe(false)
     expect(w.text()).toContain('Picture removed')
   })

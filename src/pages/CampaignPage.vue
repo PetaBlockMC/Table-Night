@@ -12,6 +12,7 @@ import TalkTab from '../components/TalkTab.vue'
 import TalkDock from '../components/TalkDock.vue'
 import GameInfo from '../components/GameInfo.vue'
 import { api, linkFor, message } from '../lib/api'
+import { startPass } from '../lib/pass'
 import { useAvailability } from '../lib/availability'
 import { setTheme, startTheme, theme } from '../lib/theme'
 import { pinned, useTalk } from '../lib/talk'
@@ -68,13 +69,16 @@ const onLeave = (e: BeforeUnloadEvent) => {
     e.preventDefault()
   }
 }
+let stopPass = () => {}
 onMounted(() => {
+  stopPass = startPass(props.token)
   void refresh()
   document.addEventListener('visibilitychange', onHide)
   addEventListener('beforeunload', onLeave)
 })
 onUnmounted(() => {
   gone = true
+  stopPass()
   void flush(true)
   document.title = 'Table Night'
   document.removeEventListener('visibilitychange', onHide)

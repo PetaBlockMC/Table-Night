@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
+import PassImage from './PassImage.vue'
 import RichDoc from './RichDoc.vue'
 import { api, ApiError, message } from '../lib/api'
 import { when } from '../lib/when'
@@ -55,12 +56,12 @@ defineExpose({ page, reload: () => load(false) })
   <p v-else-if="!page" class="p-6 font-display text-2xl">Turning the page…</p>
   <article v-else class="book" :class="!editing && illuminated && 'illuminated'">
     <figure v-if="!editing && page.cover && !coverGone" class="cover">
-      <img
-        :src="`/i/${page.cover.id}`"
+      <PassImage
+        :id="page.cover.id"
         :alt="page.cover.alt"
         :width="page.cover.width"
         :height="page.cover.height"
-        @error="coverGone = true"
+        @gone="coverGone = true"
       />
     </figure>
     <p v-else-if="!editing && page.cover" class="mb-4 text-sm italic">Cover picture removed</p>
