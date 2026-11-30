@@ -1,8 +1,9 @@
 import { env, SELF } from 'cloudflare:test'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { bucket, dropUnused, markUsed } from '../../worker/pictureCleanup'
 import { hasMetadata, imager, isAnimated, sniff } from '../../worker/images'
 import { newToken } from '../../worker/http'
-import { add, call, create, DB, doc, emailLink, para, setup, state } from './helpers'
+import { add, call, create, cron, DB, doc, emailLink, para, setup, state } from './helpers'
 import { animatedPng, ascii, chunk, join, sample, vp8x, webp, withChunk } from './samples'
 
 // The offline Images binding handles size and format; quality and metadata removal are checked against the real one
@@ -268,5 +269,117 @@ describe('in documents', () => {
     expect((await edit(other)).status).toBe(400)
     expect((await edit(it)).status).toBe(200)
     expect((await state(gm)).posts[1].doc.content[1].attrs).toMatchObject({ width: 40, height: 20 })
+  })
+})
+
+describe('removing', () => {
+  const age = (id: string, days: number) =>
+    DB.prepare("UPDATE images SET last_used = datetime('now', ?) WHERE id = ?").bind(`-${days} days`, id).run()
+  const exists = async (id: string) => [
+    !!(await DB.prepare('SELECT 1 FROM images WHERE id = ?').bind(id).first()),
+    !!(await env.PICTURES.head(id)),
+  ]
+  const pic = (id: string) => ({ type: 'picture', attrs: { id, alt: '', width: 1, height: 1, caption: '' } })
+  const add1 = async (gm: string): Promise<string> => (await post(gm, await png())).data.id
+  const write = (gm: string, id: string) =>
+    call('POST', '/dm/posts', gm, { title: 'News', doc: doc(para('Look'), pic(id)) })
+
+  it('keeps what is used, and what was used within a week', async () => {
+    const gm = await create(),
+      usedOne = await add1(gm),
+      recent = await add1(gm),
+      old = await add1(gm)
+    await write(gm, usedOne)
+    await age(usedOne, 30)
+    await age(recent, 6)
+    await age(old, 8)
+    await cron()
+    expect([await exists(usedOne), await exists(recent), await exists(old)]).toEqual([
+      [true, true],
+      [true, true],
+      [false, false],
+    ])
+    const last = await DB.prepare('SELECT last_used FROM images WHERE id = ?').bind(usedOne).first<string>('last_used')
+    expect(Date.now() - Date.parse(`${last}Z`)).toBeLessThan(60_000)
+  })
+  it('finds pictures in every update, however many there are', async () => {
+    const gm = await create(),
+      id = await add1(gm),
+      { campaign } = await state(gm)
+    await write(gm, id)
+    await DB.batch(
+      Array.from({ length: 250 }, (_, i) =>
+        DB.prepare("INSERT INTO posts (id, campaign_id, title, body, doc) VALUES (?, ?, 'T', 'b', ?)").bind(
+          `${crypto.randomUUID()}${i}`,
+          campaign.id,
+          JSON.stringify(doc(para('x'))),
+        ),
+      ),
+    )
+    await age(id, 30)
+    await cron()
+    expect(await exists(id)).toEqual([true, true])
+  })
+  it('keeps one saved between looking and deleting', async () => {
+    const gm = await create(),
+      id = await add1(gm)
+    await age(id, 30)
+    expect(await markUsed(env)).toBe(true)
+    await write(gm, id)
+    await dropUnused(env)
+    expect(await exists(id)).toEqual([true, true])
+  })
+  it('deletes no pictures when any document is unreadable, but tidies the rest', async () => {
+    const gm = await create(),
+      id = await add1(gm)
+    await call('POST', '/dm/posts', gm, { title: 'x', doc: doc(para('x')) })
+    await DB.prepare("UPDATE posts SET doc = '{' WHERE campaign_id = ?")
+      .bind((await state(gm)).campaign.id)
+      .run()
+    await age(id, 30)
+    await DB.prepare("INSERT INTO chat_usage VALUES ('old', '2020-01-01', 1)").run()
+    await cron()
+    expect(await exists(id)).toEqual([true, true])
+    expect(await used('old')).toBe(0)
+    await DB.prepare("DELETE FROM posts WHERE doc = '{'").run()
+  })
+  it('sweeps stored files without a row, once they are a day old', async () => {
+    const stray = newToken()
+    await env.PICTURES.put(stray, 'x')
+    await dropUnused(env)
+    expect((await exists(stray))[1]).toBe(true)
+    await dropUnused(env, new Date(Date.now() + 25 * 3600_000))
+    expect((await exists(stray))[1]).toBe(false)
+  })
+  it('sweeps every page of files', async () => {
+    const gm = await create(),
+      kept = await add1(gm)
+    const strays = Array.from({ length: 5 }, newToken)
+    for (const s of strays) await env.PICTURES.put(s, 'x')
+    const real = env.PICTURES.list.bind(env.PICTURES)
+    await dropUnused(
+      {
+        ...env,
+        DB,
+        PICTURES: Object.assign(Object.create(env.PICTURES), {
+          list: (o: R2ListOptions) => real({ ...o, limit: 2 }),
+          delete: (k: string[]) => env.PICTURES.delete(k),
+        }),
+      } as Env,
+      new Date(Date.now() + 25 * 3600_000),
+    )
+    expect(await objects()).toBe(1)
+    expect((await exists(kept))[1]).toBe(true)
+  })
+  it('goes with its campaign, even when the bucket is down', async () => {
+    const gm = await create(),
+      id = await add1(gm)
+    expect((await call('DELETE', '/dm/campaign', gm)).status).toBe(200)
+    await vi.waitFor(async () => expect(await exists(id)).toEqual([false, false]))
+    const other = await create()
+    await add1(other)
+    vi.spyOn(bucket, 'remove').mockRejectedValue(new Error('down'))
+    expect((await call('DELETE', '/dm/campaign', other)).status).toBe(200)
+    expect(await rows()).toBe(0)
   })
 })

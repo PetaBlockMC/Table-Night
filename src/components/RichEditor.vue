@@ -179,7 +179,7 @@ defineExpose({ editor })
         :key="t.label"
         type="button"
         class="btn btn-sm"
-        :class="t.on?.() && 'btn-primary'"
+        :class="t.on?.() ? 'btn-primary' : 'btn-ghost'"
         :aria-label="t.label"
         :title="t.label"
         :aria-pressed="t.on && t.on()"

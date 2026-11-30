@@ -21,6 +21,7 @@ import {
   type App,
 } from '../http'
 import { upload } from '../images'
+import { bucket } from '../pictureCleanup'
 import { notify } from '../notify'
 
 /** The DM's own link only: emailed links never reach these. */
@@ -195,6 +196,19 @@ dm.post('/year', async (c) => {
   return c.json({ ok: true })
 })
 dm.delete('/campaign', async (c) => {
-  await c.env.DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(c.get('member').campaign_id).run()
+  const id = c.get('member').campaign_id
+  const { results } = await c.env.DB.prepare('SELECT id FROM images WHERE campaign_id = ?')
+    .bind(id)
+    .all<{ id: string }>()
+  await c.env.DB.prepare('DELETE FROM campaigns WHERE id = ?').bind(id).run()
+  // The nightly job finishes this if it fails.
+  c.executionCtx.waitUntil(
+    bucket
+      .remove(
+        c.env,
+        results.map((r) => r.id),
+      )
+      .catch(() => console.error(JSON.stringify({ message: 'campaign pictures left for the nightly job' }))),
+  )
   return c.json({ ok: true })
 })

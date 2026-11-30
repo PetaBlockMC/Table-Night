@@ -12,6 +12,17 @@ The Worker needs a `TURNSTILE_SECRET` secret (`npx wrangler secret put TURNSTILE
 Email updates use Cloudflare Email Sending from `no-reply@` your domain: run `npx wrangler email sending enable <domain>`, then set `EMAIL_FROM`, `send_email` and `PUBLIC_URL` in `wrangler.jsonc`. Signup needs a private link, Turnstile and a confirmation click; addresses are deleted on unsubscribe, or within a day or so of the 2-day confirmation link expiring unused, and are never shown to anyone else. Each news email carries a fresh private link for its recipient: stored as a hash, valid 60 days, without DM powers, and revoked when the DM issues that player a new link.
 To self-host, set your own sitekey in `.env.production` and the values under `vars` in `wrangler.jsonc`, then run `npx wrangler d1 create dnd-calendar` once and put its id there too.
 
+Updates are rich text: a small JSON format checked on every save (`shared/richtext.ts`) and drawn by Vue, so no user HTML is stored or shown. The editor (Tiptap) is downloaded only by a DM who opens it.
+Pictures are stored in R2 (`npx wrangler r2 bucket create dnd-calendar-images`, and enable R2 and Images on the account). An upload must really be a still JPEG, PNG or WebP of at most 10 MB and 40 megapixels; only a re-encoded WebP without metadata is kept (`worker/images.ts`, caps there and in `worker/quota.ts`). Anyone with a picture's unguessable address can see it. There is no automatic content scanning. Pictures unused for a week are deleted nightly. To remove one by hand, take the id from its address (`/i/<id>`):
+
+```bash
+npx wrangler d1 execute DB --remote --command "DELETE FROM images WHERE id = '<id>'"
+```
+
+```bash
+npx wrangler r2 object delete dnd-calendar-images/<id> --remote
+```
+
 A DM can rename players, move the calendar to another year (keeping links, emails and each year's answers) and delete the campaign. A nightly job (`worker/cleanup.ts`) deletes campaigns a full year after their year ends, with everything in them.
 
 Private links hold a 192-bit key after the `#`, so it never reaches server logs in a URL;

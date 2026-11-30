@@ -1,3 +1,5 @@
+import { dropUnused, markUsed } from './pictureCleanup'
+
 /** Runs nightly. Deletes what is no longer needed, so nothing has to scan for it while someone waits. */
 export async function cleanup(env: Env, now = new Date()) {
   await env.DB.batch([
@@ -7,4 +9,7 @@ export async function cleanup(env: Env, now = new Date()) {
     // A full year after a campaign's year ends. Everything inside it goes too (ON DELETE CASCADE).
     env.DB.prepare('DELETE FROM campaigns WHERE year < ?').bind(now.getUTCFullYear() - 1),
   ])
+  // Kept apart, so trouble here can't stop the rest.
+  if (await markUsed(env)) await dropUnused(env, now)
+  else console.error(JSON.stringify({ message: 'picture cleanup skipped: a document could not be read' }))
 }
