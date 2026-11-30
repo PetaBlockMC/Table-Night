@@ -8,10 +8,17 @@ export interface Cell {
   label: string
   chosen?: boolean
 }
-const props = defineProps<{ year: number; today: string; cell: (d: string) => Cell; paint?: boolean }>()
+const props = defineProps<{
+  year: number
+  today: string
+  cell: (d: string) => Cell
+  paint?: boolean
+  /** Only this month. */ only?: number
+}>()
 const emit = defineEmits<{ pick: [date: string]; drag: [date: string, begins: boolean] }>()
 const months = computed(() =>
   MONTHS.map((name, m) => ({ name, m, dates: monthDates(props.year, m) }))
+    .filter((x) => props.only === undefined || x.m === props.only)
     .filter((x) => x.dates.at(-1)! >= props.today || props.year < Number(props.today.slice(0, 4)))
     .map((x) => ({ ...x, cells: x.dates.map((d) => ({ d, ...props.cell(d) })) })),
 )
@@ -40,7 +47,7 @@ function click(d: string) {
 }
 </script>
 <template>
-  <div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+  <div class="grid gap-5" :class="only === undefined && 'sm:grid-cols-2 xl:grid-cols-3'">
     <section v-for="x in months" :id="`month-${x.m}`" :key="x.m" class="rock month" :aria-label="`${x.name} ${year}`">
       <div class="room h-full">
         <header class="month-art">

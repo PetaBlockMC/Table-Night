@@ -1634,6 +1634,23 @@ header.on-art .sheet {
   box-shadow: 0 0 0 2px var(--color-primary);
 }
 
+/* ---- The public page ---- */
+.chapter {
+  scroll-margin-top: 1rem;
+}
+.chapter > header {
+  max-width: 46rem;
+  margin-bottom: 1.25rem;
+}
+.chapter > header h2 {
+  font-size: clamp(2.5rem, 6vw, 4.25rem);
+  outline: none;
+}
+.chapter > header p {
+  margin-top: 0.4rem;
+  font-size: 1.25rem;
+}
+
 /* Questions (lib/ask). */
 .ask {
   margin: auto;

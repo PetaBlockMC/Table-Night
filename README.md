@@ -1,6 +1,6 @@
 # Table Night
 
-A D&D availability calendar: one Cloudflare Worker serving a Vue 3 / DaisyUI app and its API, stored in D1.
+A D&D campaign companion: game nights, live chat and voice, a wiki and updates. One Cloudflare Worker serving a Vue 3 / DaisyUI app and its API, stored in D1.
 
 - `npm run dev` runs locally (creates the local database)
 - `npm run check` runs the formatter check, type checks, tests and build, as CI does. `npm run format` tidies the code

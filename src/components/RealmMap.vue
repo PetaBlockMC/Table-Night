@@ -39,7 +39,15 @@ onMounted(() => {
       aria-label="The realm, scrolls sideways on small screens"
     >
       <div class="realm">
-        <img :src="art('map')" alt="" :width="MAP_W" :height="MAP_H" class="block h-auto w-full" draggable="false" />
+        <img
+          :src="art('map')"
+          alt=""
+          :width="MAP_W"
+          :height="MAP_H"
+          loading="lazy"
+          class="block h-auto w-full"
+          draggable="false"
+        />
         <img :src="art('compass')" alt="" class="realm-compass" />
         <svg :viewBox="`0 0 ${MAP_W} ${MAP_H}`" class="absolute inset-0 h-full w-full" aria-hidden="true">
           <polyline v-if="here" class="trail" pathLength="1" :points="walked(here)" />
