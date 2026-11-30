@@ -8,10 +8,14 @@ export const LIMITS = {
   signupsPerPerson: 3,
   newsPerCampaign: 10,
   emailsPerSite: 500,
+  picturesPerCampaign: 30,
+  // A month of these stays under the 5,000 free re-encodes.
+  picturesPerSite: 140,
 }
 /** Every email and every chat message, across the whole site. */
 export const ALL_EMAIL = 'email:*',
-  ALL_CHAT = '*'
+  ALL_CHAT = '*',
+  ALL_PICTURES = 'picture:*'
 export interface Charge {
   scope: string
   max: number

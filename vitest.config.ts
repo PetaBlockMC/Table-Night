@@ -19,7 +19,12 @@ export default defineConfig(async () => ({
                 PUBLIC_URL: 'https://good.test/',
                 TEST_MIGRATIONS: await readD1Migrations('./migrations'),
               },
-              ratelimits: { CHAT_LIMIT: roomy('71002'), CREATE_LIMIT: roomy('71001'), READ_LIMIT: roomy('71003') },
+              ratelimits: {
+                CHAT_LIMIT: roomy('71002'),
+                CREATE_LIMIT: roomy('71001'),
+                READ_LIMIT: roomy('71003'),
+                PICTURE_LIMIT: roomy('71004'),
+              },
             },
           }),
         ],

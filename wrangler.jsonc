@@ -5,7 +5,7 @@
   "compatibility_date": "2026-11-23",
   "assets": {
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"],
+    "run_worker_first": ["/api/*", "/i/*"],
   },
   // database_id is filled in by Wrangler on first deploy.
   "d1_databases": [
@@ -18,8 +18,12 @@
   ],
   // Chat assistant. Runs on Cloudflare even in local development.
   "ai": { "binding": "AI", "remote": true },
+  // Checks and re-encodes uploaded pictures, which are kept in the bucket. See worker/images.ts.
+  "images": { "binding": "IMAGES" },
+  "r2_buckets": [{ "binding": "PICTURES", "bucket_name": "dnd-calendar-images" }],
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["no-reply@dnd.petablock.xyz"] }],
   "ratelimits": [
+    { "name": "PICTURE_LIMIT", "namespace_id": "71004", "simple": { "limit": 300, "period": 60 } },
     { "name": "READ_LIMIT", "namespace_id": "71003", "simple": { "limit": 60, "period": 60 } },
     { "name": "CHAT_LIMIT", "namespace_id": "71002", "simple": { "limit": 8, "period": 60 } },
     {

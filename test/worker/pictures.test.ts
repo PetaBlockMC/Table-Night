@@ -1,0 +1,272 @@
+import { env, SELF } from 'cloudflare:test'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { hasMetadata, imager, isAnimated, sniff } from '../../worker/images'
+import { newToken } from '../../worker/http'
+import { add, call, create, DB, doc, emailLink, para, setup, state } from './helpers'
+import { animatedPng, ascii, chunk, join, sample, vp8x, webp, withChunk } from './samples'
+
+// The offline Images binding handles size and format; quality and metadata removal are checked against the real one
+// before release.
+setup()
+const MB = 1024 * 1024
+const post = async (token: string | undefined, bytes: BodyInit, headers: Record<string, string> = {}) => {
+  const r = await SELF.fetch('http://x/api/dm/images', {
+    method: 'POST',
+    headers: { ...(token && { Authorization: `Bearer ${token}` }), 'Content-Type': 'image/png', ...headers },
+    body: bytes,
+    ...(bytes instanceof ReadableStream && { duplex: 'half' }),
+  } as RequestInit)
+  return { status: r.status, data: (await r.json()) as any }
+}
+const rows = (): Promise<number | null> => DB.prepare('SELECT count(*) n FROM images').first<number>('n')
+const objects = async () => (await env.PICTURES.list()).objects.length
+const used = async (scope: string) =>
+  (await DB.prepare('SELECT count FROM chat_usage WHERE scope = ?').bind(scope).first<number>('count')) ?? 0
+const setUsed = (scope: string, n: number) =>
+  DB.prepare('INSERT INTO chat_usage VALUES (?1, ?2, ?3) ON CONFLICT DO UPDATE SET count = ?3')
+    .bind(scope, new Date().toISOString().slice(0, 10), n)
+    .run()
+const clear = async () => {
+  await DB.prepare('DELETE FROM images').run()
+  for (const o of (await env.PICTURES.list()).objects) await env.PICTURES.delete(o.key)
+}
+beforeEach(clear)
+const png = () => sample('image/png')
+
+describe('reading bytes', () => {
+  it('knows the three types and nothing else', async () => {
+    for (const t of ['image/png', 'image/jpeg', 'image/webp'] as const) expect(sniff(await sample(t))).toBe(t)
+    for (const s of [
+      '',
+      'GIF89a......',
+      '<svg xmlns="http://www.w3.org/2000/svg"/>',
+      'RIFF....WAVE',
+      '\x89PN',
+      '\xff\xd8',
+    ])
+      expect(sniff(ascii(s)), s).toBeNull()
+  })
+  it('knows animation', async () => {
+    expect(isAnimated(await png())).toBe(false)
+    expect(isAnimated(animatedPng(await png()))).toBe(true)
+    expect(isAnimated(await sample('image/webp'))).toBe(false)
+    expect(isAnimated(webp(vp8x(2)))).toBe(true)
+    expect(isAnimated(webp(vp8x(0), chunk('ANIM', new Uint8Array(6))))).toBe(true)
+    expect(isAnimated(webp(vp8x(0), chunk('ANMF', new Uint8Array(16))))).toBe(true)
+  })
+  it('knows hidden metadata', async () => {
+    const w = await sample('image/webp')
+    expect(hasMetadata(w)).toBe(false)
+    expect(hasMetadata(withChunk(w, 'EXIF'))).toBe(true)
+    expect(hasMetadata(withChunk(w, 'XMP '))).toBe(true)
+    expect(hasMetadata(w.slice(0, w.length - 3))).toBe(true)
+    expect(hasMetadata(join(w, ascii('trailing')))).toBe(true)
+  })
+})
+
+describe('uploading', () => {
+  it.each(['image/png', 'image/jpeg', 'image/webp'] as const)('stores only the re-encoded %s', async (type) => {
+    const gm = await create(),
+      plain = await sample(type),
+      bytes = type === 'image/webp' ? withChunk(plain, 'EXIF') : plain
+    const { status, data } = await post(gm, bytes, { 'Content-Type': 'text/plain' })
+    expect([status, data]).toEqual([201, { id: expect.stringMatching(/^[\w-]{32}$/), width: 40, height: 20 }])
+    const stored = new Uint8Array(await (await env.PICTURES.get(data.id))!.arrayBuffer())
+    expect(sniff(stored)).toBe('image/webp')
+    expect(stored).not.toEqual(bytes)
+    expect(await DB.prepare('SELECT width, height, bytes FROM images WHERE id = ?').bind(data.id).first()).toEqual({
+      width: 40,
+      height: 20,
+      bytes: stored.length,
+    })
+  })
+  it('scales down to fit 1600', async () => {
+    const { data } = await post(await create(), await sample('image/jpeg', 2000, 500))
+    expect(data).toMatchObject({ width: 1600, height: 400 })
+  })
+  it('takes the size of the finished picture, as for a phone photo turned upright', async () => {
+    const turned = await sample('image/webp', 20, 40)
+    vi.spyOn(imager, 'encode').mockResolvedValue(turned)
+    expect((await post(await create(), await png())).data).toMatchObject({ width: 20, height: 40 })
+  })
+  it('refuses anything else, whatever it claims to be', async () => {
+    const gm = await create(),
+      real = await png()
+    for (const [label, bytes] of [
+      ['svg', ascii('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')],
+      ['html', ascii('<!doctype html><script>alert(1)</script>')],
+      ['gif', ascii('GIF89a' + '\0'.repeat(40))],
+      ['heic', ascii('\0\0\0\x18ftypheic' + '\0'.repeat(40))],
+      ['nothing', new Uint8Array(0)],
+      ['animated png', animatedPng(real)],
+      ['animated webp', webp(vp8x(2))],
+      ['truncated', real.slice(0, 40)],
+      ['a png signature before html', join(real.slice(0, 8), ascii('<script>'))],
+    ] as [string, Uint8Array][])
+      expect((await post(gm, bytes as BodyInit)).status, label).toBe(415)
+    expect([await rows(), await objects()]).toEqual([0, 0])
+    expect(await used(`picture:${(await state(gm)).campaign.id}`)).toBe(0)
+  })
+  it('refuses a type the decoder disagrees with', async () => {
+    vi.spyOn(imager, 'info').mockResolvedValue({ format: 'image/svg+xml', width: 40, height: 20 })
+    expect((await post(await create(), await png())).status).toBe(415)
+  })
+  it.each([
+    [15, 100],
+    [100, 15],
+    [8001, 100],
+    [8000, 5001],
+  ])('refuses %i by %i pixels', async (width, height) => {
+    const encode = vi.spyOn(imager, 'encode')
+    vi.spyOn(imager, 'info').mockResolvedValue({ format: 'image/png', width, height })
+    expect((await post(await create(), await png())).status).toBe(400)
+    expect(encode).not.toHaveBeenCalled()
+  })
+  it('refuses over 10 MB, declared or not', async () => {
+    const gm = await create()
+    expect((await post(gm, new Uint8Array(10 * MB + 1))).status).toBe(413)
+    let pulled = 0
+    const endless = new ReadableStream({
+      pull(c) {
+        pulled += MB
+        if (pulled > 40 * MB) c.close()
+        else c.enqueue(new Uint8Array(MB))
+      },
+    })
+    expect((await post(gm, endless)).status).toBe(413)
+    expect(pulled).toBeLessThan(30 * MB)
+    expect((await call('POST', '/dm/posts', gm, { title: 'x', body: 'x'.repeat(100 * 1024) })).status).toBe(413)
+  })
+  it('tries harder to shrink the output, then gives up', async () => {
+    const gm = await create(),
+      big = webp(vp8x(0), chunk('VP8 ', new Uint8Array(1.6 * MB))),
+      small = await sample('image/webp')
+    const encode = vi.spyOn(imager, 'encode').mockImplementation(async (_e, _b, q) => (q === 82 ? big : small))
+    expect((await post(gm, await png())).status).toBe(201)
+    expect(encode.mock.calls.map((c) => c[2])).toEqual([82, 60])
+    encode.mockResolvedValue(big)
+    expect((await post(gm, await png())).status).toBe(400)
+    expect(await rows()).toBe(1)
+  })
+  it('never stores an output with metadata, or one that is not a WebP', async () => {
+    const gm = await create(),
+      w = await sample('image/webp')
+    for (const out of [withChunk(w, 'EXIF'), withChunk(w, 'XMP '), await png()]) {
+      vi.spyOn(imager, 'encode').mockResolvedValue(out)
+      expect((await post(gm, await png())).status).toBe(500)
+    }
+    expect([await rows(), await objects()]).toEqual([0, 0])
+  })
+  it('counts uploads, and refunds only what was refused early', async () => {
+    const gm = await create(),
+      scope = `picture:${(await state(gm)).campaign.id}`
+    await post(gm, ascii('nope') as BodyInit)
+    expect([await used(scope), await used('picture:*')]).toEqual([0, 0])
+    vi.spyOn(imager, 'encode').mockRejectedValue(new Error('broken'))
+    expect((await post(gm, await png())).status).toBe(415)
+    expect([await used(scope), await used('picture:*')]).toEqual([1, 1])
+    vi.mocked(imager.encode).mockRestore()
+    await setUsed(scope, 29)
+    expect((await post(gm, await png())).status).toBe(201)
+    expect((await post(gm, await png())).status).toBe(429)
+    await setUsed(scope, 0)
+    await setUsed('picture:*', 140)
+    expect((await post(gm, await png())).status).toBe(429)
+    expect(await used(scope)).toBe(0)
+  })
+  it('stops when storage is full', async () => {
+    const gm = await create(),
+      other = await create()
+    const fill = async (t: string, bytes: number) =>
+      DB.prepare('INSERT INTO images (id, campaign_id, width, height, bytes) VALUES (?, ?, 1, 1, ?)')
+        .bind(newToken(), (await state(t)).campaign.id, bytes)
+        .run()
+    await fill(gm, 200 * MB)
+    expect((await post(gm, await png())).status).toBe(507)
+    expect(await used('picture:*')).toBe(0)
+    expect((await post(other, await png())).status).toBe(201)
+    await fill(gm, 9 * 1024 * MB)
+    expect((await post(other, await png())).status).toBe(507)
+  })
+  it("needs the DM's own link", async () => {
+    const gm = await create(),
+      p = await add(gm, 'Pip')
+    expect((await post(undefined, await png())).status).toBe(401)
+    expect((await post(p, await png())).status).toBe(403)
+    expect((await post(await emailLink(gm), await png())).status).toBe(403)
+    expect(await rows()).toBe(0)
+  })
+})
+
+describe('serving', () => {
+  const get = (id: string, method = 'GET') => SELF.fetch(`http://x/i/${id}`, { method })
+  it('sends only the picture, locked down', async () => {
+    const { id } = (await post(await create(), await png())).data
+    const r = await get(id)
+    expect(r.status).toBe(200)
+    expect(Object.fromEntries(r.headers)).toMatchObject({
+      'content-type': 'image/webp',
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'cross-origin-resource-policy': 'same-origin',
+      'cache-control': 'private, max-age=3600',
+      'x-robots-tag': 'noindex',
+    })
+    expect(sniff(new Uint8Array(await r.arrayBuffer()))).toBe('image/webp')
+    const head = await get(id, 'HEAD')
+    expect([head.status, head.headers.get('content-type'), (await head.arrayBuffer()).byteLength]).toEqual([
+      200,
+      'image/webp',
+      0,
+    ])
+  })
+  it('knows nothing else', async () => {
+    const stray = newToken()
+    await env.PICTURES.put(stray, 'x')
+    for (const id of [newToken(), stray, 'short', '..%2f..%2fapi', `${newToken()}/x`]) {
+      const r = await get(id)
+      expect([r.status, r.headers.get('cache-control')], id).toEqual([404, 'no-store'])
+      await r.arrayBuffer()
+    }
+    expect((await get(stray, 'POST')).status).toBe(404)
+    expect((await get(stray, 'DELETE')).status).toBe(404)
+  })
+  it('is gone at once when its row is', async () => {
+    const { id } = (await post(await create(), await png())).data
+    await DB.prepare('DELETE FROM images WHERE id = ?').bind(id).run()
+    expect((await get(id)).status).toBe(404)
+  })
+})
+
+describe('in documents', () => {
+  const pic = (id: string, o: object = {}) => ({
+    type: 'picture',
+    attrs: { id, alt: 'Map', width: 1, height: 1, caption: '', ...o },
+  })
+  const write = (t: string, ...content: object[]) =>
+    call('POST', '/dm/posts', t, { title: 'News', doc: doc(para('Look'), ...content) })
+  it('only their own campaign’s pictures, at their real size', async () => {
+    const gm = await create(),
+      { id } = (await post(gm, await png())).data
+    await DB.prepare("UPDATE images SET last_used = '2020-01-01 00:00:00'").run()
+    expect((await write(await create(), pic(id))).status).toBe(400)
+    expect((await write(gm, pic(newToken()))).status).toBe(400)
+    expect((await write(gm, pic(id))).status).toBe(201)
+    expect((await state(gm)).posts[0].doc.content[1]).toEqual(pic(id, { width: 40, height: 20 }))
+    const last = await DB.prepare('SELECT last_used FROM images WHERE id = ?').bind(id).first<string>('last_used')
+    expect(Date.now() - Date.parse(`${last}Z`)).toBeLessThan(60_000)
+  })
+  it('a removed one may stay where it was, and nowhere else', async () => {
+    const gm = await create(),
+      { id } = (await post(gm, await png())).data
+    await write(gm, pic(id))
+    await write(gm)
+    await DB.prepare('DELETE FROM images WHERE id = ?').bind(id).run()
+    const [other, it] = (await state(gm)).posts
+    const edit = (p: any) =>
+      call('PUT', `/dm/posts/${p.id}`, gm, { title: 'E', doc: doc(para('New'), pic(id)), version: p.version })
+    expect((await edit(other)).status).toBe(400)
+    expect((await edit(it)).status).toBe(200)
+    expect((await state(gm)).posts[1].doc.content[1].attrs).toMatchObject({ width: 40, height: 20 })
+  })
+})

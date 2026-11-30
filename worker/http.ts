@@ -22,7 +22,7 @@ export interface CampaignRow {
 }
 export type App = { Bindings: Env; Variables: { member: MemberRow } }
 
-export const fail = (status: 400 | 401 | 403 | 404 | 409 | 429, message: string): never => {
+export const fail = (status: 400 | 401 | 403 | 404 | 409 | 413 | 415 | 429 | 507, message: string): never => {
   throw new HTTPException(status, { message })
 }
 

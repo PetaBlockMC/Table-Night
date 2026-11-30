@@ -20,6 +20,7 @@ import {
   text,
   type App,
 } from '../http'
+import { upload } from '../images'
 import { notify } from '../notify'
 
 /** The DM's own link only: emailed links never reach these. */
@@ -87,7 +88,7 @@ async function postContent(c: Context<App>, b: Record<string, unknown>, stored: 
   if (b.doc === undefined) {
     const message = prose(b.body, 'The update', 5000)
     if (!message) fail(400, 'Write the update first.')
-    return { title, text: message, json: null, touch: [] }
+    return { title, text: message, json: null }
   }
   const saved = await saveDoc(c, b.doc, UPDATE_BYTES, stored)
   if (isEmpty(saved.doc)) fail(400, 'Write the update first.')
@@ -100,13 +101,12 @@ dm.post('/posts', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id),
     b = await body(c),
     p = await postContent(c, b, null)
-  const [r] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      'INSERT INTO posts (id, campaign_id, title, body, doc) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM posts WHERE campaign_id = ?2) < 500',
-    ).bind(crypto.randomUUID(), k.id, p.title, p.text, p.json),
-    ...p.touch,
-  ])
-  if (!r!.meta.changes) fail(409, 'That is too many updates. Delete some old ones first.')
+  const r = await c.env.DB.prepare(
+    'INSERT INTO posts (id, campaign_id, title, body, doc) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM posts WHERE campaign_id = ?2) < 500',
+  )
+    .bind(crypto.randomUUID(), k.id, p.title, p.text, p.json)
+    .run()
+  if (!r.meta.changes) fail(409, 'That is too many updates. Delete some old ones first.')
   return c.json(
     b.notify === true ? await notify(c, k.name, `${k.name}: ${p.title}`, `${p.title}\n\n${inEmail(p.text)}`) : {},
     201,
@@ -122,14 +122,13 @@ dm.put('/posts/:id', async (c) => {
   const p = await postContent(c, b, parseDoc(old.doc))
   if (p.json !== null && !int(b.version, 1, Number.MAX_SAFE_INTEGER)) fail(400, 'That request could not be read.')
   // Text alone can't say which version it was based on, so it may only replace text.
-  const [r] = await c.env.DB.batch([
-    c.env.DB.prepare(
-      `UPDATE posts SET title = ?3, body = ?4, doc = ?5, version = version + 1
+  const r = await c.env.DB.prepare(
+    `UPDATE posts SET title = ?3, body = ?4, doc = ?5, version = version + 1
       WHERE id = ?1 AND campaign_id = ?2 AND CASE WHEN ?5 IS NULL THEN doc IS NULL ELSE version = ?6 END`,
-    ).bind(...where, p.title, p.text, p.json, p.json === null ? null : b.version),
-    ...p.touch,
-  ])
-  if (!r!.meta.changes)
+  )
+    .bind(...where, p.title, p.text, p.json, p.json === null ? null : b.version)
+    .run()
+  if (!r.meta.changes)
     fail(409, 'This update changed since you opened it. Nothing was saved. Copy your writing, then reload the page.')
   return c.json({})
 })
@@ -140,6 +139,7 @@ dm.delete('/posts/:id', async (c) => {
   if (!r.meta.changes) fail(404, 'That update was already removed.')
   return c.json({})
 })
+dm.post('/images', async (c) => c.json(await upload(c), 201))
 dm.post('/join-code', async (c) => {
   await c.env.DB.prepare('UPDATE campaigns SET join_code = ? WHERE id = ?')
     .bind(newToken(), c.get('member').campaign_id)
