@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { mayLeave } from './lib/unsaved'
 import { onMounted, onUnmounted, ref } from 'vue'
 import PaintedScene from './components/PaintedScene.vue'
 import HomePage from './pages/HomePage.vue'
@@ -11,7 +12,14 @@ const route = ref(parse())
 /** Only our own #/… links can be broken; a plain #anchor is just a place on the page. */
 const broken = () => /^#\/./.test(location.hash) && !route.value
 const bad = ref(broken())
+let here = location.hash
 const onHash = () => {
+  if (location.hash === here) return
+  if (!mayLeave()) {
+    history.replaceState(null, '', here || '#')
+    return
+  }
+  here = location.hash
   route.value = parse()
   bad.value = broken()
 }

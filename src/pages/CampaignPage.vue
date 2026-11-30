@@ -10,6 +10,7 @@ import CopyLink from '../components/CopyLink.vue'
 import RealmMap from '../components/RealmMap.vue'
 import { api, linkFor, message } from '../lib/api'
 import { useAvailability } from '../lib/availability'
+import { mayLeave, unsaved } from '../lib/unsaved'
 import { saveProposal } from '../lib/proposal'
 import { MONTHS, monthDates, pretty, todayLocal } from '../../shared/dates'
 import { bestNights, planSchedule, rateNight } from '../../shared/planner'
@@ -49,6 +50,7 @@ const onHide = () => {
   }
 }
 const onLeave = (e: BeforeUnloadEvent) => {
+  if (unsaved()) e.preventDefault()
   if (save.value !== 'saved') {
     void flush(true)
     e.preventDefault()
@@ -91,18 +93,22 @@ const schedule = computed(() => (state.value ? planSchedule(state.value, today.v
 const chosen = computed(() => new Set(schedule.value.flatMap((x) => (x.night ? [x.night.date] : []))))
 const confirmed = computed(() => new Set(state.value?.games.map((g) => g.date)))
 async function toMonth(m: number) {
-  tab.value = 'mine'
+  if (!go('mine')) return
   await nextTick()
   document.getElementById(`month-${m}`)?.scrollIntoView({ block: 'center' })
 }
-function show(t: typeof tab.value) {
+/** Every change of tab comes through here, because leaving one drops what is being written in it. */
+function go(t: typeof tab.value): boolean {
+  if (t !== tab.value && !mayLeave()) return false
   tab.value = t
-  void refresh()
+  return true
+}
+function show(t: typeof tab.value) {
+  if (go(t)) void refresh()
 }
 const draftDate = ref('')
 function draftGame(d: string) {
-  draftDate.value = d
-  tab.value = 'home'
+  if (go('home')) draftDate.value = d
 }
 const everyoneCount = computed(() => best.value.filter((n) => n.everyone).length)
 const waiting = computed(
@@ -228,7 +234,7 @@ const url = computed(() => linkFor('me', props.token))
       <button class="leaf" :class="tab === 'home' && 'on'" :aria-current="tab === 'home'" @click="show('home')">
         Home
       </button>
-      <button class="leaf" :class="tab === 'mine' && 'on'" :aria-current="tab === 'mine'" @click="tab = 'mine'">
+      <button class="leaf" :class="tab === 'mine' && 'on'" :aria-current="tab === 'mine'" @click="go('mine')">
         My nights
       </button>
       <button class="leaf" :class="tab === 'nights' && 'on'" :aria-current="tab === 'nights'" @click="show('nights')">
@@ -252,7 +258,7 @@ const url = computed(() => linkFor('me', props.token))
       :today="today"
       :draft-date="draftDate"
       @refresh="refresh"
-      @mark="tab = 'mine'"
+      @mark="go('mine')"
       @drafted="draftDate = ''"
       ><RealmMap
         class="order-2 lg:order-none"

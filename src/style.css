@@ -786,3 +786,108 @@ section.on-art::before {
   background: radial-gradient(110% 80% at 0 35%, #060c0bb8, #060c0b66 50%, transparent 80%);
   pointer-events: none;
 }
+
+/* ---- Rich text: the same sheet for reading and writing ---- */
+.prose-sheet {
+  max-width: 65ch;
+  overflow-wrap: anywhere;
+}
+.prose-sheet > * + * {
+  margin-top: 0.75em;
+}
+.prose-sheet :is(p, li, h3, h4) {
+  white-space: break-spaces;
+}
+.prose-sheet p:empty::before {
+  content: '\00a0';
+}
+.prose-sheet :is(h2, h3, h4) {
+  font-family: var(--font-display);
+  font-weight: 600;
+  line-height: 1.15;
+}
+/* The editor's levels 2 and 3 are read as h3 and h4, under the title. */
+.prose-sheet:not(.tiptap) h3,
+.tiptap.prose-sheet h2 {
+  font-size: 1.6rem;
+}
+.prose-sheet:not(.tiptap) h4,
+.tiptap.prose-sheet h3 {
+  font-size: 1.3rem;
+}
+.prose-sheet :is(ul, ol) {
+  padding-left: 1.4em;
+}
+.prose-sheet ul {
+  list-style: disc;
+}
+.prose-sheet ol {
+  list-style: decimal;
+}
+.prose-sheet blockquote {
+  padding-left: 1em;
+  border-left: 4px double var(--color-secondary);
+}
+.prose-sheet hr {
+  border: 0;
+  height: 1.5em;
+  margin-top: 1em;
+  text-align: center;
+}
+.prose-sheet hr::before {
+  content: '⬡ ⬢ ⬡';
+  letter-spacing: 0.4em;
+  color: var(--color-secondary);
+}
+.prose-sheet figure {
+  margin-block: 1.25em;
+}
+.prose-sheet figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1.5px solid var(--color-base-content);
+}
+.prose-sheet figcaption {
+  margin-top: 0.35em;
+  font-family: var(--font-map);
+  font-style: italic;
+  text-align: center;
+}
+.editor {
+  border: 1.5px solid var(--color-base-content);
+  background: var(--color-base-100);
+}
+.editor:focus-within {
+  border-color: var(--color-primary);
+}
+.editor-tools {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 6px;
+  border-bottom: 1.5px solid var(--color-base-300);
+  background: var(--color-base-200);
+}
+.editor-tools .btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px;
+  border-bottom: 1.5px solid var(--color-base-300);
+}
+.editor .tiptap {
+  min-height: 12rem;
+  max-height: 70vh;
+  max-width: none;
+  overflow-y: auto;
+  padding: 0.75rem 1rem;
+  outline: none;
+}
