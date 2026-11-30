@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { EditorContent, useEditor } from '@tiptap/vue-3'
+import PagePicker from './PagePicker.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { message } from '../lib/api'
 import { extensions, markUpload, placePicture, unmarkUpload } from '../lib/editor'
 import { PICTURE_TYPES, refuse, uploadPicture } from '../lib/upload'
 import { checkDoc, goodLink, isEmpty, MAX_PICTURES, MAX_TEXT, toText, type Doc } from '../../shared/richtext'
+import type { WikiEntry } from '../../shared/types'
 const props = defineProps<{ modelValue: Doc; token: string; label: string; maxBytes: number; busy?: boolean }>()
 const emit = defineEmits<{
   'update:modelValue': [doc: Doc]
@@ -55,6 +57,7 @@ const toggles: Tool[] = [
   { label: 'Numbered list', text: '1. List', on: is('orderedList'), run: () => act().toggleOrderedList().run() },
   { label: 'Quote', text: 'Quote', on: is('blockquote'), run: () => act().toggleBlockquote().run() },
   { label: 'Link', text: 'Link', on: is('link'), run: () => openLink() },
+  { label: 'Page link', text: 'Page link', run: () => openPages() },
 ]
 const actions: Tool[] = [
   { label: 'Picture', text: 'Picture', run: () => filePicker.value!.click() },
@@ -68,6 +71,7 @@ const address = ref<string | null>(null),
   addressError = ref(''),
   addressField = ref<HTMLInputElement>()
 async function openLink() {
+  picking.value = false
   const href = String(editor.value!.getAttributes('link').href ?? '')
   address.value = href.startsWith('https:') ? href : ''
   addressError.value = ''
@@ -90,6 +94,24 @@ function saveLink() {
     chain.insertContent({ type: 'text', text: href, marks: [{ type: 'link', attrs: { href } }] }).run()
   else chain.setMark('link', { href }).run()
   address.value = null
+}
+const picking = ref(false)
+function openPages() {
+  address.value = null
+  picking.value = true
+}
+function closePages() {
+  picking.value = false
+  editor.value!.commands.focus()
+}
+function linkPage(p: WikiEntry) {
+  const href = `wiki:${p.id}`,
+    e = editor.value!,
+    chain = act().extendMarkRange('link')
+  if (e.state.selection.empty && !e.isActive('link'))
+    chain.insertContent({ type: 'text', text: p.title, marks: [{ type: 'link', attrs: { href } }] }).run()
+  else chain.setMark('link', { href }).run()
+  picking.value = false
 }
 // Pictures are sent one at a time, and only join the document once the server has them.
 interface Upload {
@@ -205,6 +227,7 @@ defineExpose({ editor })
       ><button type="button" class="btn btn-ghost" @click="closeLink">Cancel</button>
       <p v-if="addressError" role="alert" class="w-full font-bold text-error">{{ addressError }}</p>
     </div>
+    <PagePicker v-if="picking" :token="token" @pick="linkPage" @close="closePages" />
     <input
       ref="filePicker"
       type="file"

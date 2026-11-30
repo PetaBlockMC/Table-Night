@@ -11,6 +11,8 @@ const props = defineProps<{
   next?: WikiEntry
   /** Opened by the reader, so the title takes the focus. */
   focus: boolean
+  /** The editor slot takes the page's place. */
+  editing?: boolean
 }>()
 const emit = defineEmits<{ open: [id: string]; missing: [] }>()
 const page = ref<WikiPage | null>(null),
@@ -51,8 +53,8 @@ defineExpose({ page, reload: () => load(false) })
 <template>
   <p v-if="error" role="alert" class="p-6 text-xl">{{ error }}</p>
   <p v-else-if="!page" class="p-6 font-display text-2xl">Turning the page…</p>
-  <article v-else class="book" :class="illuminated && 'illuminated'">
-    <figure v-if="page.cover && !coverGone" class="cover">
+  <article v-else class="book" :class="!editing && illuminated && 'illuminated'">
+    <figure v-if="!editing && page.cover && !coverGone" class="cover">
       <img
         :src="`/i/${page.cover.id}`"
         :alt="page.cover.alt"
@@ -61,18 +63,21 @@ defineExpose({ page, reload: () => load(false) })
         @error="coverGone = true"
       />
     </figure>
-    <p v-else-if="page.cover" class="mb-4 text-sm italic">Cover picture removed</p>
+    <p v-else-if="!editing && page.cover" class="mb-4 text-sm italic">Cover picture removed</p>
     <slot name="tools" :page="page" />
-    <h2 ref="title" tabindex="-1" class="text-4xl break-words sm:text-5xl">{{ page.title }}</h2>
-    <p class="mb-5 font-map italic">Updated {{ when(page.updatedAt) }}</p>
-    <RichDoc :doc="page.doc" @page="emit('open', $event)" />
-    <nav
-      v-if="previous || next"
-      aria-label="Pages in this section"
-      class="mt-8 flex flex-wrap justify-between gap-2 border-t border-base-300 pt-4"
-    >
-      <button v-if="previous" class="btn" @click="emit('open', previous.id)">Previous: {{ previous.title }}</button
-      ><button v-if="next" class="btn ml-auto" @click="emit('open', next.id)">Next: {{ next.title }}</button>
-    </nav>
+    <slot v-if="editing" name="editor" :page="page" />
+    <template v-else>
+      <h2 ref="title" tabindex="-1" class="text-4xl break-words sm:text-5xl">{{ page.title }}</h2>
+      <p class="mb-5 font-map italic">Updated {{ when(page.updatedAt) }}</p>
+      <RichDoc :doc="page.doc" @page="emit('open', $event)" />
+      <nav
+        v-if="previous || next"
+        aria-label="Pages in this section"
+        class="mt-8 flex flex-wrap justify-between gap-2 border-t border-base-300 pt-4"
+      >
+        <button v-if="previous" class="btn" @click="emit('open', previous.id)">Previous: {{ previous.title }}</button
+        ><button v-if="next" class="btn ml-auto" @click="emit('open', next.id)">Next: {{ next.title }}</button>
+      </nav>
+    </template>
   </article>
 </template>

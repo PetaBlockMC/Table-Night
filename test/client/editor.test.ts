@@ -131,6 +131,7 @@ describe('RichEditor', () => {
       'Numbered list',
       'Quote',
       'Link',
+      'Page link',
       'Picture',
       'Divider',
       'Undo',
@@ -160,6 +161,43 @@ describe('RichEditor', () => {
     await w.get('input[aria-label="Link address"]').setValue('')
     await w.get('input[aria-label="Link address"]').trigger('keydown.enter')
     expect(JSON.stringify(w.emitted('update:modelValue')!.at(-1))).not.toContain('href')
+    w.unmount()
+  })
+  it('links to wiki pages', async () => {
+    const id = '0b7f6c9e-1234-4abc-8def-0123456789ab'
+    request.mockResolvedValue({
+      sections: [
+        {
+          id: 's',
+          name: 'Places',
+          pages: [
+            { id, title: 'Barovia', hidden: true, updatedAt: '' },
+            { id: 'x', title: 'Vallaki', hidden: false, updatedAt: '' },
+          ],
+        },
+      ],
+    })
+    const w = await open()
+    const { editor } = w.vm as any
+    editor.commands.selectAll()
+    await w.get('[aria-label="Page link"]').trigger('click')
+    await flushPromises()
+    expect(request).toHaveBeenCalledWith('GET', '/wiki', 't')
+    const choices = () => w.findAll('.page-picker li button').map((b) => b.text().replace(/\s+/g, ' '))
+    expect(choices()).toEqual(['Barovia Hidden', 'Vallaki'])
+    await w.get('.page-picker input').setValue('baro')
+    expect(choices()).toEqual(['Barovia Hidden'])
+    await w.get('.page-picker li button').trigger('click')
+    const last = () => JSON.stringify(w.emitted('update:modelValue')!.at(-1))
+    expect(last()).toContain(`wiki:${id}`)
+    expect(toText((w.emitted('update:modelValue')!.at(-1) as Doc[])[0]!)).toBe('Words')
+    expect(w.find('.page-picker').exists()).toBe(false)
+    editor.commands.setContent(fromText('At:'))
+    editor.commands.focus('end')
+    await w.get('[aria-label="Page link"]').trigger('click')
+    await flushPromises()
+    await w.get('.page-picker li button').trigger('click')
+    expect(toText((w.emitted('update:modelValue')!.at(-1) as Doc[])[0]!)).toBe('At:Barovia')
     w.unmount()
   })
   it('counts down near the limit, and says what is wrong', async () => {

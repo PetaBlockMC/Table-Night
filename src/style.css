@@ -971,6 +971,21 @@ header.on-art .sheet {
 }
 
 /* ---- The wiki: an illuminated book ---- */
+.hidden-label {
+  padding: 0 0.4em;
+  border: 1.5px dashed currentColor;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.page-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1.5px solid var(--color-base-300);
+}
 .wiki-entry {
   display: block;
   width: 100%;

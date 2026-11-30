@@ -5,6 +5,8 @@ import type { WikiEntry, WikiPage } from '../../shared/types'
 
 const request = vi.hoisted(() => vi.fn())
 vi.mock('../../src/lib/api', async (original) => ({ ...(await original<object>()), api: request }))
+const upload = vi.hoisted(() => vi.fn())
+vi.mock('../../src/lib/upload', async (original) => ({ ...(await original<object>()), uploadPicture: upload }))
 import { ApiError } from '../../src/lib/api'
 import WikiTab from '../../src/components/WikiTab.vue'
 import UpdatesPanel from '../../src/components/UpdatesPanel.vue'
@@ -47,7 +49,7 @@ beforeEach(() => {
   found = async () => []
   request.mockReset()
   request.mockImplementation(async (method: string, path: string) => {
-    if (path === '/wiki') return { sections }
+    if (path === '/wiki') return structuredClone({ sections })
     if (path.startsWith('/wiki/search')) return { ids: await found(decodeURIComponent(path.split('q=')[1]!)) }
     if (method === 'GET' && path.startsWith('/wiki/pages/')) {
       const p = pages[path.slice(12)]
@@ -62,6 +64,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
+/** Stands in for Tiptap. */
+const Editor = {
+  name: 'RichEditor',
+  props: ['modelValue'],
+  emits: ['update:modelValue', 'update:busy'],
+  template: '<div class="stub" />',
+}
 const open = async (o: { isDm?: boolean; pageId?: string | null } = {}) => {
   const w = mount(WikiTab, {
     props: {
@@ -71,7 +80,7 @@ const open = async (o: { isDm?: boolean; pageId?: string | null } = {}) => {
       ...o,
       onOpen: (id: string | null) => void w.setProps({ pageId: id }),
     } as any,
-    global: { stubs: { RichEditor: true } },
+    global: { stubs: { RichEditor: Editor } },
     attachTo: document.body,
   })
   await flushPromises()
@@ -256,5 +265,194 @@ describe('in the campaign', () => {
     })
     w.findComponent({ name: 'RichDoc' }).vm.$emit('page', 'b')
     expect(w.emitted('page')).toEqual([['b']])
+  })
+})
+
+describe('writing', () => {
+  const dm = () => open({ isDm: true })
+  const sent = (method: string) => request.mock.calls.filter((c) => c[0] === method).map((c) => c.slice(1))
+  const editorUp = (w: W) => vi.waitFor(() => expect(w.find('.stub').exists()).toBe(true))
+  const edit = async (w: W) => {
+    await button(w, 'Edit').trigger('click')
+    await editorUp(w)
+  }
+  const type = async (w: W, text: string) => {
+    w.findComponent({ name: 'RichEditor' }).vm.$emit('update:modelValue', fromText(text))
+    await flushPromises()
+  }
+  const shownText = (w: W) => w.findComponent({ name: 'RichEditor' }).props('modelValue')
+
+  it('is not offered to players', async () => {
+    const w = await open()
+    for (const t of ['Edit', 'Add a page', 'Sections', 'Delete', 'Hide from players', 'Show to players'])
+      expect(button(w, t), t).toBeUndefined()
+  })
+  it('adds a hidden page, then opens it', async () => {
+    const w = await dm()
+    await button(w, 'Add a page').trigger('click')
+    await editorUp(w)
+    await w.get('input[name=title]').setValue('Ravenloft')
+    await type(w, 'A castle')
+    await w.get('select[name=section]').setValue('s2')
+    const original = request.getMockImplementation()!
+    request.mockImplementation(async (m: string, p: string, ...rest: unknown[]) => {
+      if (m === 'POST' && p === '/dm/wiki/pages') {
+        sections[1]!.pages.push(entry('n', { title: 'Ravenloft', hidden: true }))
+        pages.n = mkPage('n', { title: 'Ravenloft', hidden: true, section: 's2' })
+        return { id: 'n' }
+      }
+      return original(m, p, ...rest)
+    })
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(sent('POST')).toEqual([
+      ['/dm/wiki/pages', 't', { title: 'Ravenloft', doc: fromText('A castle'), section: 's2', cover: null }],
+    ])
+    expect(shown(w)).toBe('Ravenloft')
+    expect(w.text()).toContain('Only you can see this page.')
+    expect(w.get('[data-page=n]').text()).toContain('Hidden')
+    expect(button(w, 'Show to players')).toBeDefined()
+  })
+  it('begins the first page of an empty wiki', async () => {
+    sections = []
+    const w = await dm()
+    await button(w, 'Add a page').trigger('click')
+    await editorUp(w)
+    await w.get('input[name=title]').setValue('First')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(sent('POST')[0]![2]).toEqual({ title: 'First', doc: fromText(''), cover: null })
+  })
+  it('shows and hides with one tap, leaving the writing alone', async () => {
+    const w = await dm()
+    await edit(w)
+    await type(w, 'Half written')
+    await button(w, 'Hide from players').trigger('click')
+    await flushPromises()
+    expect(sent('PATCH')).toEqual([['/dm/wiki/pages/a', 't', { hidden: true }]])
+    expect(shownText(w)).toEqual(fromText('Half written'))
+  })
+  it('saves the version it was based on, with the cover', async () => {
+    pages.a!.cover = { id: 'p'.repeat(32), alt: 'Castle', width: 8, height: 4 }
+    const w = await dm()
+    await edit(w)
+    await type(w, 'New')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(sent('PUT')).toEqual([
+      [
+        '/dm/wiki/pages/a',
+        't',
+        { title: 'Title a', doc: fromText('New'), cover: { id: 'p'.repeat(32), alt: 'Castle' }, version: 3 },
+      ],
+    ])
+    expect(w.find('form').exists()).toBe(false)
+  })
+  it('changes the cover', async () => {
+    upload.mockResolvedValueOnce({ id: 'q'.repeat(32), width: 8, height: 4 })
+    const w = await dm()
+    await edit(w)
+    const input = w.get('input[type=file]')
+    const pick = async (f: File) => {
+      Object.defineProperty(input.element, 'files', { value: [f], configurable: true })
+      await input.trigger('change')
+      await flushPromises()
+    }
+    await pick(new File(['x'], 'a.svg', { type: 'image/svg+xml' }))
+    expect(w.text()).toContain('Use a JPEG, PNG or WebP picture.')
+    await pick(new File(['x'], 'a.png', { type: 'image/png' }))
+    expect(w.get('.cover-edit img').attributes('src')).toBe(`/i/${'q'.repeat(32)}`)
+    await w.get('input[name=cover-alt]').setValue('A map')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(sent('PUT')[0]![2]).toMatchObject({ cover: { id: 'q'.repeat(32), alt: 'A map' } })
+    await edit(w)
+    pages.a!.cover = null
+    expect(button(w, 'Remove cover')).toBeUndefined()
+  })
+  it('keeps the writing when the page changed meanwhile', async () => {
+    const w = await dm()
+    await edit(w)
+    await type(w, 'Mine')
+    request.mockRejectedValueOnce(new ApiError('This page changed since you opened it. Nothing was saved.', 409))
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(w.text()).toContain('This page changed since you opened it.')
+    expect(shownText(w)).toEqual(fromText('Mine'))
+  })
+  it('asks before leaving unsaved writing for another page', async () => {
+    const ask = vi.fn(() => false)
+    vi.stubGlobal('confirm', ask)
+    const w = await dm()
+    await edit(w)
+    await type(w, 'Mine')
+    await w.get('[data-page=b]').trigger('click')
+    expect(shownText(w)).toEqual(fromText('Mine'))
+    ask.mockReturnValue(true)
+    await w.get('[data-page=b]').trigger('click')
+    await flushPromises()
+    expect(shown(w)).toBe('Title b')
+    // Each page has its own draft, and so does a new one.
+    await edit(w)
+    expect(w.text()).not.toContain('unsaved writing')
+    await button(w, 'Cancel').trigger('click')
+    await w.get('[data-page=a]').trigger('click')
+    await flushPromises()
+    await button(w, 'Edit').trigger('click')
+    await vi.waitFor(() => expect(w.text()).toContain('You have unsaved writing'))
+  })
+  it('deletes only after asking, inside the page', async () => {
+    const w = await dm()
+    await button(w, 'Delete').trigger('click')
+    expect(w.text()).toContain('Delete this page?')
+    await button(w, 'Keep').trigger('click')
+    expect(sent('DELETE')).toEqual([])
+    await button(w, 'Delete').trigger('click')
+    const b = w
+      .findAll('button')
+      .filter((x) => x.text() === 'Delete')
+      .at(-1)!
+    delete pages.a
+    sections[0]!.pages.shift()
+    await b.trigger('click')
+    await flushPromises()
+    expect(sent('DELETE')).toEqual([['/dm/wiki/pages/a', 't']])
+    expect(shown(w)).toBe('Title b')
+  })
+  it('moves pages', async () => {
+    const w = await dm()
+    expect(w.get('[aria-label="Move Title a up"]').attributes('disabled')).toBeDefined()
+    await w.get('[aria-label="Move Title a down"]').trigger('click')
+    await flushPromises()
+    await w.get('[aria-label="Section of Title a"]').setValue('s2')
+    await flushPromises()
+    expect(sent('POST')).toEqual([
+      ['/dm/wiki/pages/a/move', 't', { dir: 'down' }],
+      ['/dm/wiki/pages/a/move', 't', { section: 's2' }],
+    ])
+  })
+  it('arranges sections', async () => {
+    sections.push({ id: 's3', name: 'Empty', pages: [] })
+    const w = await dm()
+    await button(w, 'Sections').trigger('click')
+    expect(w.get('[aria-label="Delete Places"]').attributes('disabled')).toBeDefined()
+    await w.get('[aria-label="Delete Empty"]').trigger('click')
+    await flushPromises()
+    expect(sent('DELETE')).toEqual([['/dm/wiki/sections/s3', 't']])
+    const up = w.get('[aria-label="Move People up"]')
+    sections = [sections[1]!, sections[0]!]
+    await up.trigger('click')
+    await flushPromises()
+    expect(sent('POST').at(-1)).toEqual(['/dm/wiki/sections/s2/move', 't', { dir: 'up' }])
+    expect((document.activeElement as HTMLElement).getAttribute('aria-label')).toBe('Move People down')
+    const name = w.get('input[aria-label="Name of Places"]')
+    await name.setValue('Lands')
+    await name.trigger('change')
+    await flushPromises()
+    expect(sent('PATCH')).toEqual([['/dm/wiki/sections/s1', 't', { name: 'Lands' }]])
+    await w.get('input[aria-label="New section"]').setValue('Gods')
+    await w.get('form').trigger('submit')
+    await flushPromises()
+    expect(sent('POST').at(-1)).toEqual(['/dm/wiki/sections', 't', { name: 'Gods' }])
   })
 })
