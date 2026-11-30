@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { splitLinks } from '../lib/links'
+import { splitLinks } from '../../shared/links'
 const props = defineProps<{ text: string }>()
 /** Plain text with https links made clickable. Never HTML. */
 const parts = computed(() => splitLinks(props.text))

@@ -4,7 +4,7 @@ import { useAvailability } from '../../src/lib/availability'
 import { ApiError } from '../../src/lib/api'
 import { recent, type Said } from '../../src/lib/chat'
 import { icsFor } from '../../src/lib/ics'
-import { splitLinks } from '../../src/lib/links'
+import { splitLinks } from '../../shared/links'
 import { blocked, saveProposal } from '../../src/lib/proposal'
 import type { Marks, State } from '../../shared/types'
 
