@@ -1,3 +1,5 @@
+import type { Doc } from './richtext'
+
 export type Status = 'yes' | 'maybe' | 'no'
 export type Cadence = 'weekly' | 'biweekly' | 'triweekly' | 'fourweekly' | 'monthly'
 export interface Prefs {
@@ -37,13 +39,19 @@ export interface Game {
 export interface Post {
   id: string
   title: string
+  /** Its plain text. */
   body: string
+  /** Missing from updates written as plain text. */
+  doc: Doc | null
+  version: number
   createdAt: string
 }
 export interface State {
   /** Soonest first. */
   games: Game[]
+  /** The latest, newest first. */
   posts: Post[]
+  morePosts: boolean
   /** Opened from an emailed link, which expires and never carries DM powers. */
   viaEmail?: boolean
   /** Your own signup, with the address masked. */

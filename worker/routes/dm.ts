@@ -1,7 +1,9 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { isDate, pretty } from '../../shared/dates'
 import { startInYear } from '../../shared/planner'
+import { isEmpty, UPDATE_BYTES, type Doc } from '../../shared/richtext'
 import type { Prefs } from '../../shared/types'
+import { parseDoc, saveDoc } from '../docs'
 import {
   addMember,
   auth,
@@ -79,29 +81,56 @@ dm.delete('/games/:date', async (c) => {
       : {},
   )
 })
+/** An update as rich text, or as plain text from the Sage and older open pages. */
+async function postContent(c: Context<App>, b: Record<string, unknown>, stored: Doc | null) {
+  const title = text(b.title, 'The title', 100)
+  if (b.doc === undefined) {
+    const message = prose(b.body, 'The update', 5000)
+    if (!message) fail(400, 'Write the update first.')
+    return { title, text: message, json: null, touch: [] }
+  }
+  const saved = await saveDoc(c, b.doc, UPDATE_BYTES, stored)
+  if (isEmpty(saved.doc)) fail(400, 'Write the update first.')
+  return { title, ...saved }
+}
+const EMAILED = 5000
+const inEmail = (s: string) =>
+  s.length > EMAILED ? `${s.slice(0, EMAILED).trimEnd()}…\n\nRead the rest on the game page.` : s
 dm.post('/posts', async (c) => {
   const k = await getCampaign(c, c.get('member').campaign_id),
-    b = await body(c)
-  const title = text(b.title, 'The title', 100),
-    message = prose(b.body, 'The update', 5000)
-  if (!message) fail(400, 'Write the update first.')
-  const r = await c.env.DB.prepare(
-    'INSERT INTO posts (id, campaign_id, title, body) SELECT ?1, ?2, ?3, ?4 WHERE (SELECT count(*) FROM posts WHERE campaign_id = ?2) < 500',
+    b = await body(c),
+    p = await postContent(c, b, null)
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      'INSERT INTO posts (id, campaign_id, title, body, doc) SELECT ?1, ?2, ?3, ?4, ?5 WHERE (SELECT count(*) FROM posts WHERE campaign_id = ?2) < 500',
+    ).bind(crypto.randomUUID(), k.id, p.title, p.text, p.json),
+    ...p.touch,
+  ])
+  if (!r!.meta.changes) fail(409, 'That is too many updates. Delete some old ones first.')
+  return c.json(
+    b.notify === true ? await notify(c, k.name, `${k.name}: ${p.title}`, `${p.title}\n\n${inEmail(p.text)}`) : {},
+    201,
   )
-    .bind(crypto.randomUUID(), k.id, title, message)
-    .run()
-  if (!r.meta.changes) fail(409, 'That is too many updates. Delete some old ones first.')
-  return c.json(b.notify === true ? await notify(c, k.name, `${k.name}: ${title}`, `${title}\n\n${message}`) : {}, 201)
 })
 dm.put('/posts/:id', async (c) => {
   const b = await body(c),
-    title = text(b.title, 'The title', 100),
-    message = prose(b.body, 'The update', 5000)
-  if (!message) fail(400, 'Write the update first.')
-  const r = await c.env.DB.prepare('UPDATE posts SET title = ?, body = ? WHERE id = ? AND campaign_id = ?')
-    .bind(title, message, c.req.param('id'), c.get('member').campaign_id)
-    .run()
-  if (!r.meta.changes) fail(404, 'That update was already removed.')
+    where = [c.req.param('id'), c.get('member').campaign_id]
+  const old = await c.env.DB.prepare('SELECT doc FROM posts WHERE id = ? AND campaign_id = ?')
+    .bind(...where)
+    .first<{ doc: string | null }>()
+  if (!old) return fail(404, 'That update was already removed.')
+  const p = await postContent(c, b, parseDoc(old.doc))
+  if (p.json !== null && !int(b.version, 1, Number.MAX_SAFE_INTEGER)) fail(400, 'That request could not be read.')
+  // Text alone can't say which version it was based on, so it may only replace text.
+  const [r] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE posts SET title = ?3, body = ?4, doc = ?5, version = version + 1
+      WHERE id = ?1 AND campaign_id = ?2 AND CASE WHEN ?5 IS NULL THEN doc IS NULL ELSE version = ?6 END`,
+    ).bind(...where, p.title, p.text, p.json, p.json === null ? null : b.version),
+    ...p.touch,
+  ])
+  if (!r!.meta.changes)
+    fail(409, 'This update changed since you opened it. Nothing was saved. Copy your writing, then reload the page.')
   return c.json({})
 })
 dm.delete('/posts/:id', async (c) => {

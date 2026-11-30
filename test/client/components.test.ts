@@ -23,6 +23,7 @@ const state: State = {
   },
   games: [{ id: 'g', date: '2027-02-05', time: '', place: '', note: '' }],
   posts: [],
+  morePosts: false,
   subscription: null,
   subscribers: 2,
   me: { id: 'd', name: 'Dee', isDm: true },

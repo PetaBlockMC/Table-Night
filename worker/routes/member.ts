@@ -7,12 +7,13 @@ import { auth, body, fail, getCampaign, hash, human, limit, newToken, site, text
 import { mailer } from '../mail'
 import { mailError } from '../notify'
 import { ALL_CHAT, ALL_EMAIL, LIMITS, refund, spend } from '../quota'
-import { loadState } from '../state'
+import { loadState, olderPosts } from '../state'
 
 /** Anyone in a party, with their private link. */
 export const member = new Hono<App>()
 
-member.get('/state', auth, async (c) => c.json(await loadState(c)))
+member.get('/state', auth, async (c) => c.json(await loadState(c, true)))
+member.get('/posts', auth, async (c) => c.json(await olderPosts(c, c.req.query('before') ?? '')))
 
 member.post('/subscribe', auth, async (c) => {
   const me = c.get('member')

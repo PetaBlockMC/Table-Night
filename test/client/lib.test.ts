@@ -13,6 +13,7 @@ const make = (marks: Marks = {}, year = 2027): State => ({
   campaign: { id: 'c', name: 'C', year, openJoin: true, info: '', prefs: { ...prefs, weekdays: [] } },
   games: [],
   posts: [],
+  morePosts: false,
   subscription: null,
   me: { id: 'a', name: 'A', isDm: false },
   members: [{ id: 'a', name: 'A', isDm: false }],

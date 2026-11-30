@@ -1,11 +1,37 @@
 import type { Context } from 'hono'
 import type { Campaign, Game, Marks, Post, Prefs, State, Status } from '../shared/types'
-import { getCampaign, type App, type MemberRow } from './http'
+import { parseDoc } from './docs'
+import { fail, getCampaign, type App, type MemberRow } from './http'
 
 /** m***@x***.com. Custom domains can name a person, so only the ending is shown. */
 const mask = (email: string) => email.replace(/^(.)[^@]*@(.).*(\.[^.]+)$/, '$1***@$2***$3')
 
-export async function loadState(c: Context<App>): Promise<State> {
+const POSTS = 10
+type PostRow = Omit<Post, 'doc'> & { doc: string | null }
+/** One more than a page, so the caller knows if there are others. */
+const postsQuery = (c: Context<App>, campaign: string, docs: boolean, before: string | null = null) =>
+  c.env.DB.prepare(
+    `SELECT id, title, body, ${docs ? 'doc' : 'NULL'} AS doc, version, created_at AS createdAt FROM posts
+    WHERE campaign_id = ?1 AND (?2 IS NULL OR (created_at, rowid) < (SELECT created_at, rowid FROM posts WHERE id = ?2))
+    ORDER BY created_at DESC, rowid DESC LIMIT ${POSTS + 1}`,
+  ).bind(campaign, before)
+const toPosts = (rows: unknown[]) => ({
+  posts: (rows as PostRow[]).slice(0, POSTS).map((p): Post => ({ ...p, doc: parseDoc(p.doc) })),
+  more: rows.length > POSTS,
+})
+/** The page of updates older than the given one. */
+export async function olderPosts(c: Context<App>, before: string): Promise<{ posts: Post[]; more: boolean }> {
+  const id = c.get('member').campaign_id
+  const [at, rows] = await c.env.DB.batch([
+    c.env.DB.prepare('SELECT 1 FROM posts WHERE id = ? AND campaign_id = ?').bind(before, id),
+    postsQuery(c, id, true, before),
+  ])
+  if (!at?.results.length) fail(404, 'That update was removed. Reload the page.')
+  return toPosts(rows!.results)
+}
+
+/** The text of updates only, unless their documents are asked for. */
+export async function loadState(c: Context<App>, docs = false): Promise<State> {
   const me = c.get('member'),
     k = await getCampaign(c, me.campaign_id)
   // Other years' answers and games are kept, but only the current year is shown.
@@ -20,9 +46,7 @@ export async function loadState(c: Context<App>): Promise<State> {
     c.env.DB.prepare(
       'SELECT id, date, time, place, note FROM games WHERE campaign_id = ? AND date BETWEEN ? AND ? ORDER BY date',
     ).bind(k.id, ...year),
-    c.env.DB.prepare(
-      'SELECT id, title, body, created_at AS createdAt FROM posts WHERE campaign_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50',
-    ).bind(k.id),
+    postsQuery(c, k.id, docs),
     c.env.DB.prepare('SELECT email, active FROM subscribers WHERE member_id = ?').bind(me.id),
     c.env.DB.prepare('SELECT count(*) AS n FROM subscribers WHERE campaign_id = ? AND active = 1').bind(k.id),
   ])
@@ -39,9 +63,11 @@ export async function loadState(c: Context<App>): Promise<State> {
     info: k.info,
   }
   if (me.is_dm) campaign.joinCode = k.join_code
+  const latest = toPosts(posts?.results ?? [])
   const state: State = {
     games: (games?.results ?? []) as Game[],
-    posts: (posts?.results ?? []) as Post[],
+    posts: latest.posts,
+    morePosts: latest.more,
     // Masked so a DM who reissues a player's link can't read their address.
     subscription: mine ? { email: mask(mine.email), active: !!mine.active } : null,
     ...(me.via_email && { viaEmail: true }),

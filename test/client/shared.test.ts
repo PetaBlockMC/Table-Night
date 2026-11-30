@@ -59,6 +59,7 @@ const state = (over: object = {}): State => ({
   },
   games: [],
   posts: [],
+  morePosts: false,
   subscription: null,
   me: { id: 'd', name: 'D', isDm: true },
   members: [
