@@ -1,0 +1,68 @@
+@import '@fontsource/grenze-gotisch/latin-600.css';
+@import '@fontsource/alegreya-sans/latin-400.css';
+@import '@fontsource/alegreya-sans/latin-500.css';
+@import '@fontsource/alegreya-sans/latin-700.css';
+@import 'tailwindcss';
+@plugin 'daisyui' { themes: false; }
+@plugin 'daisyui/theme' {
+  name: 'module'; default: true; color-scheme: light;
+  --color-base-100: #ffffff; --color-base-200: #edf4f8; --color-base-300: #c9dce8; --color-base-content: #14324c;
+  --color-primary: #1d4f7a; --color-primary-content: #ffffff;
+  --color-secondary: #a8323a; --color-secondary-content: #ffffff;
+  --color-accent: #1d4f7a; --color-accent-content: #ffffff;
+  --color-neutral: #14324c; --color-neutral-content: #ffffff;
+  --color-success: #18715a; --color-success-content: #ffffff;
+  --color-warning: #f0c65a; --color-warning-content: #3d2a00;
+  --color-error: #a8323a; --color-error-content: #ffffff;
+  --color-info: #1d4f7a; --color-info-content: #ffffff;
+  --radius-selector: 2px; --radius-field: 2px; --radius-box: 2px; --border: 1.5px; --depth: 0; --noise: 0;
+}
+@plugin 'daisyui/theme' {
+  name: 'underdark'; prefersdark: true; color-scheme: dark;
+  --color-base-100: #10283c; --color-base-200: #0a1c2c; --color-base-300: #2b4d68; --color-base-content: #d9e9f3;
+  --color-primary: #8cc6ea; --color-primary-content: #0a1c2c;
+  --color-secondary: #f0868b; --color-secondary-content: #2b0709;
+  --color-accent: #8cc6ea; --color-accent-content: #0a1c2c;
+  --color-neutral: #d9e9f3; --color-neutral-content: #0a1c2c;
+  --color-success: #5cc7a3; --color-success-content: #04241a;
+  --color-warning: #f0c65a; --color-warning-content: #3d2a00;
+  --color-error: #f0868b; --color-error-content: #2b0709;
+  --color-info: #8cc6ea; --color-info-content: #0a1c2c;
+  --radius-selector: 2px; --radius-field: 2px; --radius-box: 2px; --border: 1.5px; --depth: 0; --noise: 0;
+}
+@theme { --font-sans: 'Alegreya Sans', sans-serif; --font-display: 'Grenze Gotisch', serif; }
+
+body { font-size: 1.0625rem; background-color: var(--color-base-200); }
+/* Graph paper for map-keeping */
+#app { min-height: 100vh; background-image:
+  linear-gradient(color-mix(in oklab, var(--color-primary) 7%, transparent) 1px, transparent 1px),
+  linear-gradient(90deg, color-mix(in oklab, var(--color-primary) 7%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px; }
+h1, h2, h3 { font-family: var(--font-display); font-weight: 600; line-height: 1.1; text-wrap: balance; }
+:focus-visible { outline: 3px solid var(--color-secondary); outline-offset: 2px; }
+
+/* A room on the map: solid walls with hatched rock outside. */
+.room { background: var(--color-base-100); border: 3px solid var(--color-base-content); outline-offset: 0;
+  box-shadow: 0 0 0 1px var(--color-base-200); position: relative; }
+.rock { padding: 9px; background: repeating-linear-gradient(-45deg, color-mix(in oklab, var(--color-primary) 38%, transparent) 0 1.5px, transparent 1.5px 6px); }
+
+.cell { position: relative; aspect-ratio: 1; min-height: 38px; width: 100%; display: grid; place-items: center; font-weight: 500; line-height: 1;
+  font-variant-numeric: tabular-nums; border: 0.5px solid var(--color-base-300); user-select: none; }
+button.cell { cursor: pointer; }
+button.cell:hover:not(:disabled) { box-shadow: inset 0 0 0 2px var(--color-primary); }
+.cell.past { opacity: .38; cursor: default; }
+.cell.today { box-shadow: inset 0 0 0 2.5px var(--color-secondary); }
+.cell i { position: absolute; right: 5px; bottom: 5px; font-style: normal; font-size: .72rem; font-weight: 700; }
+.cell.yes { background: var(--color-success); color: var(--color-success-content); }
+.cell.maybe { background: var(--color-warning); color: var(--color-warning-content); }
+.cell.no { background: color-mix(in oklab, var(--color-error) 20%, var(--color-base-100)); color: var(--color-error); }
+.cell.full { background: var(--color-success); color: var(--color-success-content); }
+.cell.most { background: color-mix(in oklab, var(--color-success) 30%, var(--color-base-100)); }
+.cell.chosen::after { content: ''; position: absolute; inset: 2px; border: 2px dashed currentColor; }
+@media (prefers-reduced-motion: no-preference) {
+  .cell { transition: background-color .12s; }
+  .roll { animation: roll .6s cubic-bezier(.2, .8, .3, 1); }
+  @keyframes roll { from { transform: rotate(-200deg) scale(.6); } }
+}
+.hero-art { mix-blend-mode: multiply; }
+@media (prefers-color-scheme: dark) { .hero-art { mix-blend-mode: screen; filter: invert(1) hue-rotate(180deg); } }

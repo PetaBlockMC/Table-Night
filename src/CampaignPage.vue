@@ -1,0 +1,151 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import YearMap, { type Cell } from './YearMap.vue'
+import PatternPanel from './PatternPanel.vue'
+import PartyPanel from './PartyPanel.vue'
+import NightRow from './NightRow.vue'
+import CopyLink from './CopyLink.vue'
+import { ApiError, api, linkFor, message } from './lib/api'
+import { MONTHS, monthDates, pretty, todayLocal } from '../shared/dates'
+import { bestNights, planSchedule, rateNight } from '../shared/planner'
+import { plan, type Change } from '../shared/patterns'
+import { CADENCES, type State, type Status } from '../shared/types'
+
+const props = defineProps<{ token: string }>()
+const state = ref<State>(), error = ref(''), today = ref(todayLocal())
+const tab = ref<'mine' | 'nights' | 'party'>('mine')
+const brush = ref<Status | 'clear'>('yes'), showPattern = ref(false), showLink = ref(false), limit = ref(12), picked = ref('')
+const BRUSHES = [['yes', '✓ Yes'], ['maybe', '? Maybe'], ['no', '✕ No'], ['clear', 'Erase']] as const
+
+// Saving: edits show at once, collect here, and are sent in order.
+let pending: Change = {}, timer = 0, edits = 0
+const save = ref<'saved' | 'saving' | 'failed'>('saved'), saveError = ref('')
+const undoStack = ref<Change[]>([])
+let flushing: Promise<void> | null = null
+async function flush(keepalive = false) {
+  clearTimeout(timer)
+  if (flushing) { await flushing; if (save.value === 'failed') return }
+  if (!Object.keys(pending).length) return
+  const sending = pending
+  pending = {}; save.value = 'saving'
+  flushing = api<void>('PUT', '/availability', props.token, { changes: sending }, keepalive)
+    .then(() => { save.value = Object.keys(pending).length ? 'saving' : 'saved' })
+    .catch((e) => { pending = { ...sending, ...pending }; save.value = 'failed'; saveError.value = message(e) })
+    .finally(() => { flushing = null })
+  await flushing
+}
+function apply(c: Change, undoable = true) {
+  const s = state.value
+  if (!s || !Object.keys(c).length) return
+  const marks = s.availability[s.me.id] ??= {}, inverse: Change = {}
+  for (const [d, st] of Object.entries(c)) {
+    inverse[d] = marks[d] ?? null
+    if (st) marks[d] = st; else delete marks[d]
+  }
+  if (undoable) undoStack.value = [...undoStack.value.slice(-49), inverse]
+  Object.assign(pending, c); edits++
+  save.value = 'saving'
+  clearTimeout(timer); timer = window.setTimeout(() => void flush(), 600)
+}
+function undo() { const u = undoStack.value.pop(); if (u) apply(u, false) }
+
+async function load() {
+  await flush()
+  const before = edits
+  try {
+    const s = await api<State>('GET', '/state', props.token)
+    // Never let a refresh hide answers that are still unsaved.
+    const mine = s.availability[s.me.id] ??= {}
+    for (const [d, st] of Object.entries(pending)) { if (st) mine[d] = st; else delete mine[d] }
+    if (edits !== before && state.value) s.availability[s.me.id] = state.value.availability[s.me.id] ?? {}
+    if (!state.value && !Object.keys(mine).length) showLink.value = true // first visit: save the key
+    state.value = s; error.value = ''; document.title = `${s.campaign.name} · Table Night`
+  } catch (e) { if (!state.value || (e instanceof ApiError && e.status === 401)) error.value = message(e) }
+}
+const onHide = () => { if (document.hidden) void flush(true); else { today.value = todayLocal(); void load() } }
+const onLeave = (e: BeforeUnloadEvent) => { if (save.value !== 'saved') { void flush(true); e.preventDefault() } }
+onMounted(() => { void load(); document.addEventListener('visibilitychange', onHide); addEventListener('beforeunload', onLeave) })
+onUnmounted(() => { void flush(true); document.removeEventListener('visibilitychange', onHide); removeEventListener('beforeunload', onLeave) })
+
+const marks = computed(() => state.value?.availability[state.value.me.id] ?? {})
+const myCell = (d: string): Cell => {
+  const st = marks.value[d]
+  return { cls: st, glyph: st && { yes: '✓', maybe: '?', no: '✕' }[st], label: st ? { yes: 'Yes', maybe: 'Maybe', no: 'No' }[st] : 'No answer' }
+}
+const wanted = (): Status | null => brush.value === 'clear' ? null : brush.value
+const pick = (d: string) => { if (d >= today.value) apply({ [d]: marks.value[d] === wanted() ? null : wanted() }) }
+const drag = (d: string) => { if (d >= today.value) apply(plan([d], wanted, marks.value, today.value, false)) }
+const fillMonth = (m: number) => apply(plan(monthDates(state.value!.campaign.year, m), wanted, marks.value, today.value, false))
+const monthHasMarks = (m: number) => monthDates(state.value!.campaign.year, m).some((d) => marks.value[d])
+
+const best = computed(() => state.value ? bestNights(state.value, today.value) : [])
+const schedule = computed(() => state.value ? planSchedule(state.value, today.value) : [])
+const chosen = computed(() => new Set(schedule.value.flatMap((x) => x.night ? [x.night.date] : [])))
+const everyoneCount = computed(() => best.value.filter((n) => n.everyone).length)
+const waiting = computed(() => state.value?.members.filter((m) => !Object.keys(state.value!.availability[m.id] ?? {}).length).map((m) => m.name) ?? [])
+const counts = computed(() => Object.fromEntries(Object.entries(state.value?.availability ?? {}).map(([k, v]) => [k, Object.keys(v).length])))
+const rated = computed(() => {
+  const out: Record<string, ReturnType<typeof rateNight>> = {}
+  const s = state.value
+  if (s) for (let m = 0; m < 12; m++) for (const d of monthDates(s.campaign.year, m)) out[d] = rateNight(d, s)
+  return out
+})
+const partyCell = (d: string): Cell => {
+  const n = rated.value[d]!, coming = n.yes.length + n.maybe.length
+  return { cls: n.everyone ? 'full' : n.playable ? 'most' : '', glyph: coming ? String(coming) : '', chosen: chosen.value.has(d),
+    label: `${coming} of ${state.value!.members.length} can play${chosen.value.has(d) ? ', suggested session' : ''}` }
+}
+const rekey = (t: string) => { location.replace(`#/me/${t}`) }
+const url = computed(() => linkFor('me', props.token))
+</script>
+<template>
+  <main v-if="error" class="mx-auto max-w-xl px-4 py-24"><div class="rock"><div class="room p-6"><h1 class="text-4xl">The door won't open</h1><p class="my-4" role="alert">{{ error }}</p><button class="btn btn-primary" @click="load">Try again</button></div></div></main>
+  <p v-else-if="!state" class="p-10">Unrolling the map…</p>
+  <div v-else class="mx-auto max-w-7xl px-4 pb-28 pt-6">
+    <header class="flex flex-wrap items-end justify-between gap-3">
+      <div class="min-w-0"><h1 class="text-5xl break-words">{{ state.campaign.name }}</h1><p class="mt-1">{{ state.campaign.year }}, as <b>{{ state.me.name }}</b>{{ state.me.isDm ? ', DM' : '' }}</p></div>
+      <button class="btn btn-sm" :aria-expanded="showLink" @click="showLink = !showLink">Save my private link</button>
+    </header>
+    <div v-if="showLink" class="room mt-4 max-w-2xl p-4"><p class="mb-2">This link is your key. Bookmark it to come back, and don't share it: anyone with it can change your answers.</p><CopyLink :url="url" label="Your private link" /></div>
+
+    <nav class="tabs tabs-border mt-5 mb-5" aria-label="Views">
+      <button class="tab text-lg" :class="tab === 'mine' && 'tab-active font-bold'" :aria-current="tab === 'mine'" @click="tab = 'mine'">My nights</button>
+      <button class="tab text-lg" :class="tab === 'nights' && 'tab-active font-bold'" :aria-current="tab === 'nights'" @click="tab = 'nights'; load()">Game nights</button>
+      <button v-if="state.me.isDm" class="tab text-lg" :class="tab === 'party' && 'tab-active font-bold'" :aria-current="tab === 'party'" @click="tab = 'party'; load()">Party</button>
+    </nav>
+
+    <template v-if="tab === 'mine'">
+      <div class="room sticky top-2 z-20 mb-5 flex flex-wrap items-center gap-2 p-2">
+        <div class="join" role="group" aria-label="Answer to paint">
+          <button v-for="[k, l] in BRUSHES" :key="k" class="btn join-item px-3" :class="brush === k && { yes: 'btn-success', maybe: 'btn-warning', no: 'btn-error', clear: 'btn-neutral' }[k]" :aria-pressed="brush === k" @click="brush = k">{{ l }}</button></div>
+        <button class="btn" :class="showPattern && 'btn-primary'" :aria-expanded="showPattern" @click="showPattern = !showPattern">Fill by pattern</button>
+        <button class="btn btn-ghost" :disabled="!undoStack.length" @click="undo">Undo</button>
+        <span class="ml-auto px-2" role="status"><template v-if="save === 'failed'"><b class="text-error">Not saved. {{ saveError }}</b> <button class="btn btn-sm" @click="flush()">Retry</button></template><template v-else>{{ save === 'saving' ? 'Saving…' : 'Saved' }}</template></span>
+      </div>
+      <p class="mb-4">Choose an answer, then tap nights or drag with a mouse. Blank means you haven't answered.</p>
+      <PatternPanel v-if="showPattern" class="mb-5" :year="state.campaign.year" :marks="marks" :today="today" @apply="apply($event)" />
+      <YearMap paint :year="state.campaign.year" :today="today" :cell="myCell" @pick="pick" @drag="drag">
+        <template #month="{ month }"><button class="btn btn-xs btn-ghost" :disabled="brush === 'clear' && !monthHasMarks(month)" :aria-label="`${brush === 'clear' ? 'Erase' : 'Mark'} all of ${MONTHS[month]}${brush === 'clear' ? '' : ' ' + brush}`" @click="fillMonth(month)">{{ brush === 'clear' ? 'Erase all' : `All ${brush}` }}</button></template>
+      </YearMap>
+    </template>
+
+    <template v-else-if="tab === 'nights'">
+      <p class="mb-4 text-xl">{{ everyoneCount ? `Everyone can play on ${everyoneCount} night${everyoneCount === 1 ? '' : 's'}.` : 'No night works for everyone yet.' }}<template v-if="waiting.length"> Waiting on {{ waiting.join(', ') }}.</template></p>
+      <div class="mb-6 grid items-start gap-5 lg:grid-cols-2">
+        <div class="rock"><section class="room p-5"><h2 class="text-3xl">Suggested sessions</h2>
+          <p class="mb-3">{{ CADENCES[state.campaign.prefs.cadence] }}, starting around {{ pretty(state.campaign.prefs.startDate) }}</p>
+          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="s in schedule" :key="s.ideal" class="py-2"><NightRow v-if="s.night" :night="s.night" :size="state.members.length" /><p v-else class="py-1 pl-[4.25rem]">Around {{ pretty(s.ideal) }}: no night works yet</p></li></ol>
+          <p v-if="!schedule.length">No sessions left to plan this year.</p></section></div>
+        <div class="rock"><section class="room p-5"><h2 class="text-3xl">Best nights</h2><p class="mb-3">Nights with the DM and at least the players needed</p>
+          <p v-if="!best.length">None yet. {{ state.members.length < 2 ? 'Add players to start comparing nights.' : 'Nights appear here as people answer.' }}</p>
+          <ol class="max-h-[34rem] divide-y divide-base-300 overflow-y-auto"><li v-for="n in best.slice(0, limit)" :key="n.date" class="py-2"><NightRow :night="n" :size="state.members.length" /></li></ol>
+          <button v-if="best.length > limit" class="btn btn-sm mt-3" @click="limit += 20">Show more</button></section></div>
+      </div>
+      <div class="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2"><span class="flex items-center gap-2"><span class="cell full !w-9">8<i>{{ state.members.length }}</i></span>Everyone</span><span class="flex items-center gap-2"><span class="cell most !w-9">8</span>Enough to play</span><span class="flex items-center gap-2"><span class="cell chosen !w-9">8</span>Suggested session</span><span>The small number is how many can come.</span></div>
+      <div v-if="picked && rated[picked]" class="room sticky top-2 z-20 mb-4 flex items-center justify-between gap-3 p-3"><NightRow :night="rated[picked]!" :size="state.members.length" /><button class="btn btn-sm" @click="picked = ''">Close</button></div>
+      <YearMap :year="state.campaign.year" :today="today" :cell="partyCell" @pick="picked = $event" />
+    </template>
+
+    <PartyPanel v-else :state="state" :token="token" :counts="counts" @refresh="load" @rekey="rekey" />
+  </div>
+</template>
