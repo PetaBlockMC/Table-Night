@@ -31,6 +31,11 @@
 			}
 		}
 	],
+	"vars": { "TURNSTILE_HOSTNAMES": "dnd.petablock.xyz" },
+	"secrets": { "required": ["TURNSTILE_SECRET"] },
+	// Served from dnd.petablock.xyz, attached in the Cloudflare dashboard.
+	"workers_dev": false,
+	"preview_urls": false,
 	"upload_source_maps": true,
 	// No visitor tracking: only our own error messages are logged, never per-request data.
 	"observability": {

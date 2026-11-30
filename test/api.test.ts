@@ -1,5 +1,5 @@
 import { env, SELF, applyD1Migrations } from 'cloudflare:test'
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 const call = async (method: string, path: string, token?: string, body?: unknown) => {
   const r = await SELF.fetch('http://x/api' + path, {
@@ -9,7 +9,16 @@ const call = async (method: string, path: string, token?: string, body?: unknown
   return { status: r.status, data: await r.json() as any }
 }
 const prefs = { cadence: 'weekly', startDate: '2027-01-08', startFlex: 3, weekdays: [5], minPlayers: 0 }
-const create = async () => (await call('POST', '/campaigns', undefined, { name: 'Strahd', dmName: 'Dee', year: 2027, prefs })).data.token as string
+const create = async () => (await call('POST', '/campaigns', undefined, { name: 'Strahd', dmName: 'Dee', year: 2027, prefs, turnstile: 'create' })).data.token as string
+let verdict: () => Response
+const says = (o: object) => () => Response.json({ success: true, hostname: 'good.test', ...o })
+beforeEach(() => {
+  verdict = () => Response.json({})
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) => {
+    const action = (init?.body as URLSearchParams).get('response')!
+    return action === 'custom' ? verdict() : says({ action })()
+  })
+})
 beforeAll(() => applyD1Migrations((env as any).DB, (env as any).TEST_MIGRATIONS))
 
 it('runs the whole journey', async () => {
@@ -17,8 +26,8 @@ it('runs the whole journey', async () => {
   let s = (await call('GET', '/state', gm)).data
   const code = s.campaign.joinCode
   expect((await call('GET', '/join', code)).data).toEqual({ name: 'Strahd', year: 2027, open: true })
-  const p = (await call('POST', '/join', code, { name: 'Pip' })).data.token
-  expect((await call('POST', '/join', code, { name: 'pip' })).status).toBe(409)
+  const p = (await call('POST', '/join', code, { name: 'Pip', turnstile: 'join' })).data.token
+  expect((await call('POST', '/join', code, { name: 'pip', turnstile: 'join' })).status).toBe(409)
   expect((await call('PUT', '/availability', p, { changes: { '2027-01-08': 'yes', '2027-01-09': 'no' } })).status).toBe(200)
   expect((await call('PUT', '/availability', p, { changes: { '2027-01-08': 'maybe', '2027-01-09': null } })).status).toBe(200)
   s = (await call('GET', '/state', p)).data
@@ -26,7 +35,7 @@ it('runs the whole journey', async () => {
   expect(s.availability[s.me.id]).toEqual({ '2027-01-08': 'maybe' })
   expect(JSON.stringify(s)).not.toContain('hash')
   expect((await call('PATCH', '/dm/campaign', gm, { openJoin: false, prefs: { ...prefs, cadence: 'monthly' } })).status).toBe(200)
-  expect((await call('POST', '/join', code, { name: 'Late' })).status).toBe(403)
+  expect((await call('POST', '/join', code, { name: 'Late', turnstile: 'join' })).status).toBe(403)
   const fresh = (await call('POST', `/dm/members/${s.me.id}/link`, gm)).data.token
   expect((await call('GET', '/state', p)).status).toBe(401)
   expect((await call('GET', '/state', fresh)).status).toBe(200)
@@ -53,4 +62,22 @@ it('rejects bad input', async () => {
     expect((await call('PUT', '/availability', gm, { changes })).status).toBe(400)
   expect((await call('PATCH', '/dm/campaign', gm, { prefs: { ...prefs, startDate: '2026-01-01' } })).status).toBe(400)
   expect((await call('PATCH', '/dm/campaign', gm, { prefs: { ...prefs, cadence: 'toString' } })).status).toBe(400)
+})
+it('refuses create and join unless Turnstile passes', async () => {
+  const gm = await create(), code = (await call('GET', '/state', gm)).data.campaign.joinCode
+  const tryBoth = async (turnstile?: unknown) => [
+    (await call('POST', '/campaigns', undefined, { name: 'X', dmName: 'Y', year: 2027, prefs, turnstile })).status,
+    (await call('POST', '/join', code, { name: 'Zed', turnstile })).status,
+  ]
+  for (const bad of [undefined, '', 5, 'x'.repeat(2049)]) expect(await tryBoth(bad)).toEqual([403, 403])
+  for (const v of [says({ success: false }), says({ action: 'other' }), says({}), () => new Response('no', { status: 500 }), () => new Response('not json')]) {
+    verdict = v
+    expect(await tryBoth('custom')).toEqual([403, 403])
+  }
+  for (const [i, action] of ['create', 'join'].entries()) {
+    verdict = says({ action, hostname: 'evil.test' })
+    expect((await tryBoth('custom'))[i]).toBe(403)
+  }
+  expect((await call('GET', '/state', gm)).data.members).toHaveLength(1)
+  expect((await call('POST', '/join', code, { name: 'Zed', turnstile: 'join' })).status).toBe(201)
 })

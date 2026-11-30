@@ -1,16 +1,18 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import TurnstileBox from './TurnstileBox.vue'
 import { api, message } from './lib/api'
 const props = defineProps<{ token: string }>()
 const info = ref<{ name: string; year: number; open: boolean }>()
 const name = ref(''), error = ref(''), busy = ref(false)
+const check = ref(''), widget = ref<InstanceType<typeof TurnstileBox>>()
 onMounted(async () => { try { info.value = await api('GET', '/join', props.token) } catch (e) { error.value = message(e) } })
 async function join() {
   busy.value = true; error.value = ''
   try {
-    const { token } = await api<{ token: string }>('POST', '/join', props.token, { name: name.value })
+    const { token } = await api<{ token: string }>('POST', '/join', props.token, { name: name.value, turnstile: check.value })
     location.replace(`#/me/${token}`)
-  } catch (e) { error.value = message(e) } finally { busy.value = false }
+  } catch (e) { error.value = message(e); widget.value?.reset() } finally { busy.value = false }
 }
 </script>
 <template>
@@ -21,7 +23,8 @@ async function join() {
       <p>Add your name, then mark the {{ info.year }} nights you can play.</p>
       <form v-if="info.open" class="space-y-4" @submit.prevent="join">
         <label class="block"><span class="font-bold">Your name</span><input v-model="name" required maxlength="30" autocomplete="off" class="input mt-1 w-full"></label>
-        <button class="btn btn-primary btn-block" :disabled="busy">Join the party</button>
+        <TurnstileBox ref="widget" v-model="check" action="join" />
+        <button class="btn btn-primary btn-block" :disabled="busy || !check">Join the party</button>
         <p class="text-sm">Already joined? Use the private link you saved, or ask your DM for a new one.</p>
       </form>
       <p v-else class="font-bold">This party is closed to new players. Ask your DM for a private link.</p>

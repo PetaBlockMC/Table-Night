@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { HTTPException } from 'hono/http-exception'
+import { verifyTurnstile } from './turnstile'
 import { isDate } from '../shared/dates'
 import { CADENCES, MAX_MEMBERS, type Campaign, type Marks, type Prefs, type State, type Status } from '../shared/types'
 
@@ -46,6 +47,9 @@ function parsePrefs(v: unknown, year: number): Prefs {
 async function limit(c: Context<App>) {
   const { success } = await c.env.CREATE_LIMIT.limit({ key: c.req.header('CF-Connecting-IP') ?? 'local' })
   if (!success) fail(429, 'Too many attempts. Wait a minute and try again.')
+}
+async function human(c: Context<App>, token: unknown, action: string) {
+  if (!await verifyTurnstile(c.env, token, action)) fail(403, "The bot check didn't pass. Try again.")
 }
 async function getCampaign(c: Context<App>, id: string): Promise<CampaignRow> {
   const row = await c.env.DB.prepare('SELECT * FROM campaigns WHERE id = ?').bind(id).first<CampaignRow>()
@@ -94,7 +98,9 @@ app.post('/campaigns', async (c) => {
   const b = await body(c)
   const name = text(b.name, 'Campaign name', 60), dm = text(b.dmName, 'Your name', 30)
   if (!int(b.year, 2024, 2100)) return fail(400, 'Choose a valid year.')
-  const prefs = parsePrefs(b.prefs, b.year), id = crypto.randomUUID(), token = newToken()
+  const prefs = parsePrefs(b.prefs, b.year)
+  await human(c, b.turnstile, 'create')
+  const id = crypto.randomUUID(), token = newToken()
   await c.env.DB.batch([
     c.env.DB.prepare('INSERT INTO campaigns (id, name, year, join_code, prefs) VALUES (?, ?, ?, ?, ?)')
       .bind(id, name, b.year, newToken(), JSON.stringify(prefs)),
@@ -112,7 +118,8 @@ app.post('/join', async (c) => {
   await limit(c)
   const k = await campaignByCode(c)
   if (!k.open_join) fail(403, 'This party is closed to new players. Ask your DM for a private link.')
-  const name = text((await body(c)).name, 'Your name', 30)
+  const b = await body(c), name = text(b.name, 'Your name', 30)
+  await human(c, b.turnstile, 'join')
   return c.json({ token: await addMember(c, k.id, name, k.join_code) }, 201)
 })
 

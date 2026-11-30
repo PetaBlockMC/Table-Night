@@ -1,0 +1,3 @@
+# Cloudflare's public Turnstile test values: every check passes locally.
+TURNSTILE_SECRET=1x0000000000000000000000000000000AA
+TURNSTILE_HOSTNAMES=example.com
