@@ -5,6 +5,7 @@ import RichDoc from './RichDoc.vue'
 import RichEditor from './RichEditorLazy'
 import RichText from './RichText.vue'
 import { api, message } from '../lib/api'
+import { when } from '../lib/when'
 import { useRun } from '../lib/run'
 import { useWriting } from '../lib/writing'
 import { fromText, isEmpty, UPDATE_BYTES } from '../../shared/richtext'
@@ -89,8 +90,6 @@ const savePost = () =>
 const removePost = (p: Post) => {
   if (confirm(`Delete "${p.title}"?`)) return run(() => api('DELETE', `/dm/posts/${p.id}`, props.token))
 }
-const when = (s: string) =>
-  new Date(s.replace(' ', 'T') + 'Z').toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
 </script>
 <template>
   <section class="updates room p-5 sm:p-8 lg:p-10">

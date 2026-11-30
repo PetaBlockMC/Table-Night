@@ -6,6 +6,7 @@ import PartyPanel from '../components/PartyPanel.vue'
 import HomePanel from '../components/HomePanel.vue'
 import NightRow from '../components/NightRow.vue'
 import ChatTab from '../components/ChatTab.vue'
+import WikiTab from '../components/WikiTab.vue'
 import CopyLink from '../components/CopyLink.vue'
 import GameInfo from '../components/GameInfo.vue'
 import { api, linkFor, message } from '../lib/api'
@@ -21,7 +22,7 @@ import { CADENCES, type Status } from '../../shared/types'
 const props = defineProps<{ token: string }>()
 const { state, error, save, saveError, undoStack, flush, apply, paint, undo, load } = useAvailability(props.token)
 const today = ref(todayLocal())
-const tab = ref<'home' | 'mine' | 'nights' | 'party'>('home')
+const tab = ref<'home' | 'mine' | 'nights' | 'wiki' | 'party'>('home')
 const brush = ref<Status | 'clear'>('yes'),
   showPattern = ref(false),
   showLink = ref(false),
@@ -105,6 +106,11 @@ function go(t: typeof tab.value): boolean {
 }
 function show(t: typeof tab.value) {
   if (go(t)) void refresh()
+}
+/** The wiki page being read, remembered while the app is open. */
+const wikiPage = ref<string | null>(null)
+function openWiki(id: string) {
+  if (go('wiki')) wikiPage.value = id
 }
 const draftDate = ref('')
 function draftGame(d: string) {
@@ -244,6 +250,9 @@ const url = computed(() => linkFor('me', props.token))
       <button class="leaf" :class="tab === 'nights' && 'on'" :aria-current="tab === 'nights'" @click="show('nights')">
         Game nights
       </button>
+      <button class="leaf" :class="tab === 'wiki' && 'on'" :aria-current="tab === 'wiki'" @click="go('wiki')">
+        Wiki
+      </button>
       <button
         v-if="state.me.isDm"
         class="leaf"
@@ -262,6 +271,7 @@ const url = computed(() => linkFor('me', props.token))
       :today="today"
       :draft-date="draftDate"
       @refresh="refresh"
+      @page="openWiki"
       @mark="go('mine')"
       @drafted="draftDate = ''"
       @month="toMonth"
@@ -410,6 +420,13 @@ const url = computed(() => linkFor('me', props.token))
       <YearMap :year="state.campaign.year" :today="today" :cell="partyCell" @pick="picked = $event" />
     </template>
 
+    <WikiTab
+      v-else-if="tab === 'wiki'"
+      :token="token"
+      :is-dm="state.me.isDm"
+      :page-id="wikiPage"
+      @open="wikiPage = $event"
+    />
     <PartyPanel
       v-else-if="tab === 'party' && state.me.isDm"
       :key="prefsKey"

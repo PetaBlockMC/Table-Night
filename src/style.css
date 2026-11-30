@@ -969,3 +969,50 @@ header.on-art .sheet {
   width: 0;
   min-width: 100%;
 }
+
+/* ---- The wiki: an illuminated book ---- */
+.wiki-entry {
+  display: block;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  border-left: 4px solid transparent;
+}
+.wiki-entry:hover {
+  background: var(--color-base-200);
+}
+.wiki-entry[aria-current] {
+  font-weight: 700;
+  border-color: var(--color-secondary);
+}
+.book .prose-sheet {
+  font-size: 1.15rem;
+  line-height: 1.6;
+}
+.book h2:focus {
+  outline: none;
+}
+.book.illuminated .prose-sheet > p:first-child::first-letter {
+  float: left;
+  margin: 0.06em 0.1em 0 0;
+  font-family: var(--font-display);
+  font-size: 3.6em;
+  line-height: 0.8;
+  color: var(--color-secondary);
+}
+.book .cover {
+  margin-bottom: 1.5rem;
+  padding: 6px;
+  border: 1.5px solid var(--color-base-content);
+  outline: 1.5px solid var(--color-base-content);
+  outline-offset: 3px;
+}
+.book .cover img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 24rem;
+  object-fit: cover;
+}
