@@ -39,8 +39,12 @@ function gathered(pc: RTCPeerConnection): Promise<void> {
     }
   })
 }
-/** Sends next to nothing while nobody speaks. */
-const quiet = (sdp: string) => sdp.replace(/useinbandfec=1(?!;usedtx)/g, 'useinbandfec=1;usedtx=1')
+/** Asks the other end for next to nothing while silent, and for 40 ms packets: each costs much the same however long it is. */
+export const light = (sdp: string) =>
+  sdp
+    .replace(/useinbandfec=1(?!;usedtx)/g, 'useinbandfec=1;usedtx=1')
+    .replace(/^a=ptime:.*\r?\n/gm, '')
+    .replace(/^a=rtpmap:\d+ opus\/48000\/2\r?\n/gim, '$&a=ptime:40\r\n')
 
 function hasVolume(): boolean {
   const a = new Audio()
@@ -333,7 +337,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
       await l.pc.setLocalDescription(await l.pc.createOffer())
       await gathered(l.pc)
       if (links.get(to) === l)
-        tell({ t: 'sig', to, call: l.call, kind: 'offer', sdp: quiet(l.pc.localDescription!.sdp) })
+        tell({ t: 'sig', to, call: l.call, kind: 'offer', sdp: light(l.pc.localDescription!.sdp) })
     } catch {
       again(to, l)
     }
@@ -359,7 +363,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
       await l.pc.setLocalDescription(await l.pc.createAnswer())
       await gathered(l.pc)
       if (links.get(from) === l)
-        tell({ t: 'sig', to: from, call: l.call, kind: 'answer', sdp: quiet(l.pc.localDescription!.sdp) })
+        tell({ t: 'sig', to: from, call: l.call, kind: 'answer', sdp: light(l.pc.localDescription!.sdp) })
     } catch {
       again(from, l)
     }
@@ -388,7 +392,7 @@ export function useVoice(tell: (m: FromClient) => boolean) {
     try {
       const p = l.sender!.getParameters()
       if (!p.encodings?.length) return
-      p.encodings[0]!.maxBitrate = 32_000
+      p.encodings[0]!.maxBitrate = 24_000
       await l.sender!.setParameters(p)
     } catch {
       // Only saves data.

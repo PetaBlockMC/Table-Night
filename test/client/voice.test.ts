@@ -1,6 +1,6 @@
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useVoice, type VoiceCall } from '../../src/lib/voice'
+import { light, useVoice, type VoiceCall } from '../../src/lib/voice'
 import type { Caller, FromClient, FromServer } from '../../shared/talk'
 
 class Peer {
@@ -16,6 +16,7 @@ class Peer {
   sent: unknown[] = []
   source = { timestamp: 0, audioLevel: 0 }
   transceivers: any[] = []
+  encoding: any
   constructor(public config: any) {
     Peer.all.push(this)
   }
@@ -25,7 +26,7 @@ class Peer {
       sender: {
         replaceTrack: async (x: unknown) => void this.sent.push(x),
         getParameters: () => ({ encodings: [{}] }),
-        setParameters: async () => {},
+        setParameters: async (p: any) => void (this.encoding = p.encodings[0]),
       },
     }
     this.transceivers.push(t)
@@ -207,6 +208,21 @@ describe('the microphone', () => {
 })
 
 describe('connections', () => {
+  it('asks for light sound, in few packets', async () => {
+    await on([caller('z')])
+    const p = Peer.all[0]!
+    p.to('connected')
+    await flushPromises()
+    expect(p.encoding).toEqual({ maxBitrate: 24_000 })
+    expect(light('a=rtpmap:111 opus/48000/2\r\na=fmtp:111 useinbandfec=1\r\n')).toBe(
+      'a=rtpmap:111 opus/48000/2\r\na=ptime:40\r\na=fmtp:111 useinbandfec=1;usedtx=1\r\n',
+    )
+  })
+  it('says how long packets are once, whatever the browser said', () => {
+    const once = light('a=ptime:20\r\na=rtpmap:109 opus/48000/2\r\na=fmtp:109 stereo=1;useinbandfec=1\r\n')
+    expect(once.match(/a=ptime:\d+/g)).toEqual(['a=ptime:40'])
+    expect(light(once)).toBe(once)
+  })
   it('go only through the relay, and the lower id calls', async () => {
     await on([caller('z'), caller('a')])
     expect(Peer.all).toHaveLength(1)
