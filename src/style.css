@@ -1148,7 +1148,10 @@ header.on-art .sheet {
   min-height: 0;
   padding: 0.75rem 1rem;
   overflow-y: auto;
-  overscroll-behavior: contain;
+}
+/* Reading back in a floating chat must not pull the page into a reload. */
+html:has(.talk-sheet, .sage-sheet) {
+  overscroll-behavior-y: contain;
 }
 .talk-quiet {
   font: italic 1.125rem var(--font-map);

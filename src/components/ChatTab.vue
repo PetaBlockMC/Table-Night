@@ -117,7 +117,7 @@ async function accept(e: Entry) {
       v-else
       role="dialog"
       aria-label="Chat with the Sage"
-      class="room flex h-[min(34rem,85dvh)] w-full flex-col border-b-0 sm:w-[25rem]"
+      class="sage-sheet room flex h-[min(34rem,85dvh)] w-full flex-col border-b-0 sm:w-[25rem]"
     >
       <header class="flex items-center justify-between bg-primary px-4 py-2 text-primary-content">
         <div class="flex items-center gap-3">
@@ -132,7 +132,7 @@ async function accept(e: Entry) {
           Close
         </button>
       </header>
-      <div ref="scroller" class="flex-1 space-y-3 overflow-y-auto overscroll-contain p-4" role="log" aria-live="polite">
+      <div ref="scroller" class="flex-1 space-y-3 overflow-y-auto p-4" role="log" aria-live="polite">
         <div v-if="!log.length" class="space-y-3">
           <p>
             Tell me when you're free{{ isDm ? ', or how the campaign should run' : '' }}. You'll see every change before
